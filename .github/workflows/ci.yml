@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ['1.27.3', 'stable']
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+
+      - name: Check formatting
+        run: |
+          gofmt -l .
+          test -z "$(gofmt -l .)"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        if: matrix.go-version != '1.27.3'
+        run: go test -count=1 ./...
+
+      - name: Test with coverage
+        if: matrix.go-version == '1.27.3'
+        run: go test -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+
+      # Root package tests abort under -race due to checkptr in github.com/gdbu/bolt@v1.4.0/freelist.go:204.
+      - name: Test race (non-bolt packages)
+        run: go test -count=1 -race ./action ./filters
+
+      - name: Upload coverage to Codecov
+        if: matrix.go-version == '1.27.3'
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          slug: mojura/mojura
+          files: ./coverage.out
+          verbose: true
