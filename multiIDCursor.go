@@ -5,15 +5,18 @@ var _ IDCursor = &multiIDCursor[*Entry]{}
 func newMultiIDCursor[T Value](txn *Transaction[T], fs []Filter) (mp *multiIDCursor[T], err error) {
 	var m multiIDCursor[T]
 	if len(fs) == 0 {
-		err = ErrEmptyFilters
-		return
+		return nil, ErrEmptyFilters
 	}
 
 	fcs := make([]filterCursor, 0, len(fs))
 	for _, f := range fs {
 		var fc filterCursor
 		if fc, err = newFilterCursor(txn, f); err != nil {
-			return
+			for _, initialized := range fcs {
+				initialized.teardown()
+			}
+
+			return nil, err
 		}
 
 		fcs = append(fcs, fc)
@@ -25,8 +28,7 @@ func newMultiIDCursor[T Value](txn *Transaction[T], fs []Filter) (mp *multiIDCur
 		m.secondary = fcs[1:]
 	}
 
-	mp = &m
-	return
+	return &m, nil
 }
 
 type multiIDCursor[T Value] struct {
@@ -37,9 +39,19 @@ type multiIDCursor[T Value] struct {
 }
 
 func (c *multiIDCursor[T]) teardown() {
-	c.txn = nil
-	c.primary = nil
+	if c.primary != nil {
+		c.primary.teardown()
+		c.primary = nil
+	}
+
+	for _, secondary := range c.secondary {
+		if secondary != nil {
+			secondary.teardown()
+		}
+	}
+
 	c.secondary = nil
+	c.txn = nil
 }
 
 func (c *multiIDCursor[T]) getCurrentRelationshipID() (relationshipID string) {
@@ -49,12 +61,11 @@ func (c *multiIDCursor[T]) getCurrentRelationshipID() (relationshipID string) {
 func (c *multiIDCursor[T]) isForwardMatch(entryID []byte) (isMatch bool, err error) {
 	for _, secondary := range c.secondary {
 		if isMatch, err = secondary.HasForward(entryID); err != nil {
-			isMatch = false
-			return
+			return false, err
 		}
 
 		if !isMatch {
-			return
+			return false, nil
 		}
 	}
 
@@ -64,12 +75,11 @@ func (c *multiIDCursor[T]) isForwardMatch(entryID []byte) (isMatch bool, err err
 func (c *multiIDCursor[T]) isReverseMatch(entryID []byte) (isMatch bool, err error) {
 	for _, secondary := range c.secondary {
 		if isMatch, err = secondary.HasReverse(entryID); err != nil {
-			isMatch = false
-			return
+			return false, err
 		}
 
 		if !isMatch {
-			return
+			return false, nil
 		}
 	}
 
@@ -82,17 +92,16 @@ func (c *multiIDCursor[T]) nextUntilMatch(entryID []byte) (matchEntryID []byte, 
 		isMatch, err = c.isForwardMatch(entryID)
 		switch {
 		case err != nil:
-			return
+			return nil, err
 		case isMatch:
-			matchEntryID = entryID
-			return
+			return entryID, nil
 
 		default:
 			entryID, err = c.primary.Next()
 		}
 	}
 
-	return
+	return nil, err
 }
 
 func (c *multiIDCursor[T]) prevUntilMatch(entryID []byte) (matchEntryID []byte, err error) {
@@ -101,24 +110,23 @@ func (c *multiIDCursor[T]) prevUntilMatch(entryID []byte) (matchEntryID []byte, 
 		isMatch, err = c.isReverseMatch(entryID)
 		switch {
 		case err != nil:
-			return
+			return nil, err
 		case isMatch:
-			matchEntryID = entryID
-			return
+			return entryID, nil
 
 		default:
 			entryID, err = c.primary.Prev()
 		}
 	}
 
-	return
+	return nil, err
 }
 
 func (c *multiIDCursor[T]) seek(seekID []byte) (entryID []byte, err error) {
 	var relationshipKey []byte
 	relationshipKey, seekID = splitSeekID(seekID)
 	if entryID, err = c.primary.SeekForward(relationshipKey, seekID); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.nextUntilMatch(entryID)
@@ -128,7 +136,7 @@ func (c *multiIDCursor[T]) seekReverse(seekID []byte) (entryID []byte, err error
 	var relationshipKey []byte
 	relationshipKey, seekID = splitSeekID(seekID)
 	if entryID, err = c.primary.SeekReverse(relationshipKey, seekID); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.prevUntilMatch(entryID)
@@ -136,7 +144,7 @@ func (c *multiIDCursor[T]) seekReverse(seekID []byte) (entryID []byte, err error
 
 func (c *multiIDCursor[T]) first() (entryID []byte, err error) {
 	if entryID, err = c.primary.First(); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.nextUntilMatch(entryID)
@@ -144,7 +152,7 @@ func (c *multiIDCursor[T]) first() (entryID []byte, err error) {
 
 func (c *multiIDCursor[T]) next() (entryID []byte, err error) {
 	if entryID, err = c.primary.Next(); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.nextUntilMatch(entryID)
@@ -152,7 +160,7 @@ func (c *multiIDCursor[T]) next() (entryID []byte, err error) {
 
 func (c *multiIDCursor[T]) prev() (entryID []byte, err error) {
 	if entryID, err = c.primary.Prev(); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.prevUntilMatch(entryID)
@@ -160,7 +168,7 @@ func (c *multiIDCursor[T]) prev() (entryID []byte, err error) {
 
 func (c *multiIDCursor[T]) last() (entryID []byte, err error) {
 	if entryID, err = c.primary.Last(); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.prevUntilMatch(entryID)
@@ -169,127 +177,121 @@ func (c *multiIDCursor[T]) last() (entryID []byte, err error) {
 // Seek will seek the provided ID and move forward until match
 func (c *multiIDCursor[T]) Seek(seekID string) (entryID string, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return "", err
 	}
 
 	var eID []byte
 	if eID, err = c.seek([]byte(seekID)); err != nil {
-		return
+		return "", err
 	}
 
-	entryID = string(eID)
-	return
+	return string(eID), nil
 }
 
 // SeekReverse will seek the provided ID and move reverse until match
 func (c *multiIDCursor[T]) SeekReverse(seekID string) (entryID string, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return "", err
 	}
 
 	var eID []byte
 	if eID, err = c.seekReverse([]byte(seekID)); err != nil {
-		return
+		return "", err
 	}
 
-	entryID = string(eID)
-	return
+	return string(eID), nil
 }
 
 // First will return the first entry
 func (c *multiIDCursor[T]) First() (entryID string, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return "", err
 	}
 
 	var eID []byte
 	if eID, err = c.first(); err != nil {
-		return
+		return "", err
 	}
 
-	entryID = string(eID)
-	return
+	return string(eID), nil
 }
 
 // Last will return the last entry
 func (c *multiIDCursor[T]) Last() (entryID string, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return "", err
 	}
 
 	var eID []byte
 	if eID, err = c.last(); err != nil {
-		return
+		return "", err
 	}
 
-	entryID = string(eID)
-	return
+	return string(eID), nil
 }
 
 // Next will return the next entry
 func (c *multiIDCursor[T]) Next() (entryID string, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return "", err
 	}
 
 	var eID []byte
 	if eID, err = c.next(); err != nil {
-		return
+		return "", err
 	}
 
-	entryID = string(eID)
-	return
+	return string(eID), nil
 }
 
 // Prev will return the previous entry
 func (c *multiIDCursor[T]) Prev() (entryID string, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return "", err
 	}
 
 	var eID []byte
 	if eID, err = c.prev(); err != nil {
-		return
+		return "", err
 	}
 
-	entryID = string(eID)
-	return
+	return string(eID), nil
 }
 
 // HasForward will determine if an entry exists in a forward direction
 func (c *multiIDCursor[T]) HasForward(entryID string) (ok bool, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return false, err
 	}
 
 	if ok, err = c.primary.HasForward([]byte(entryID)); !ok || err != nil {
-		return
+		return false, err
 	}
 
 	for _, secondary := range c.secondary {
 		if ok, err = secondary.HasForward([]byte(entryID)); !ok || err != nil {
-			return
+			return false, err
 		}
 	}
 
-	return
+	return true, nil
 }
 
 // HasReverse will determine if an entry exists in a reverse direction
 func (c *multiIDCursor[T]) HasReverse(entryID string) (ok bool, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return false, err
 	}
 
 	if ok, err = c.primary.HasReverse([]byte(entryID)); !ok || err != nil {
-		return
+		return false, err
 	}
 
 	for _, secondary := range c.secondary {
 		if ok, err = secondary.HasReverse([]byte(entryID)); !ok || err != nil {
-			return
+			return false, err
 		}
 	}
 
-	return
+	return true, nil
 }

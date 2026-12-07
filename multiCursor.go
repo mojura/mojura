@@ -5,12 +5,11 @@ var _ Cursor[*Entry] = &multiCursor[*Entry]{}
 func newMultiCursor[T Value](txn *Transaction[T], fs []Filter) (c Cursor[T], err error) {
 	var m multiCursor[T]
 	if m.mid, err = newMultiIDCursor(txn, fs); err != nil {
-		return
+		return nil, err
 	}
 
 	m.txn = txn
-	c = &m
-	return
+	return &m, nil
 }
 
 type multiCursor[T Value] struct {
@@ -21,12 +20,12 @@ type multiCursor[T Value] struct {
 // Seek is an alias for SeekForward
 func (c *multiCursor[T]) Seek(seekID string) (val T, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return val, err
 	}
 
 	var entryID []byte
 	if entryID, err = c.mid.seek([]byte(seekID)); err != nil {
-		return
+		return val, err
 	}
 
 	return c.get(entryID)
@@ -35,12 +34,12 @@ func (c *multiCursor[T]) Seek(seekID string) (val T, err error) {
 // SeekReverse will seek the provided ID and move reverse until match
 func (c *multiCursor[T]) SeekReverse(seekID string) (val T, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return val, err
 	}
 
 	var entryID []byte
 	if entryID, err = c.mid.seekReverse([]byte(seekID)); err != nil {
-		return
+		return val, err
 	}
 
 	return c.get(entryID)
@@ -49,12 +48,12 @@ func (c *multiCursor[T]) SeekReverse(seekID string) (val T, err error) {
 // First will return the first entry
 func (c *multiCursor[T]) First() (val T, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return val, err
 	}
 
 	var entryID []byte
 	if entryID, err = c.mid.first(); err != nil {
-		return
+		return val, err
 	}
 
 	return c.get(entryID)
@@ -63,12 +62,12 @@ func (c *multiCursor[T]) First() (val T, err error) {
 // Last will return the last entry
 func (c *multiCursor[T]) Last() (val T, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return val, err
 	}
 
 	var entryID []byte
 	if entryID, err = c.mid.last(); err != nil {
-		return
+		return val, err
 	}
 
 	return c.get(entryID)
@@ -77,12 +76,12 @@ func (c *multiCursor[T]) Last() (val T, err error) {
 // Next will return the next entry
 func (c *multiCursor[T]) Next() (val T, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return val, err
 	}
 
 	var entryID []byte
 	if entryID, err = c.mid.next(); err != nil {
-		return
+		return val, err
 	}
 
 	return c.get(entryID)
@@ -91,12 +90,12 @@ func (c *multiCursor[T]) Next() (val T, err error) {
 // Prev will return the previous entry
 func (c *multiCursor[T]) Prev() (val T, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return val, err
 	}
 
 	var entryID []byte
 	if entryID, err = c.mid.prev(); err != nil {
-		return
+		return val, err
 	}
 
 	return c.get(entryID)
@@ -116,7 +115,7 @@ func (c *multiCursor[T]) get(entryID []byte) (val T, err error) {
 	var bs []byte
 	// Attempt to get and associate bytes to value
 	if bs, err = c.txn.getBytes(entryID); err != nil {
-		return
+		return val, err
 	}
 
 	// Set value from bytes
@@ -128,6 +127,10 @@ func (c *multiCursor[T]) getCurrentRelationshipID() (relationshipID string) {
 }
 
 func (c *multiCursor[T]) teardown() {
+	if c.mid != nil {
+		c.mid.teardown()
+		c.mid = nil
+	}
+
 	c.txn = nil
-	c.mid = nil
 }
