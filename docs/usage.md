@@ -1,7 +1,7 @@
 # Using Mojura
 
-Start with the [runnable example](../examples/basic/main.go) and its
-[record type](../examples/basic/record.go). This guide describes the current code;
+Start with the `godoc` examples in [example_test.go](../example_test.go) (also
+viewable via `go doc`). This guide describes the current code;
 the [development guide](development.md#known-defects-and-limitations) records
 defects that affect the APIs below.
 
