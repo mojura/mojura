@@ -1,114 +1,131 @@
-# Working in Mojura
+# AGENTS.md
 
-This file applies to the entire repository. Mojura is a generic Go database library
-with relationship indexes, a pluggable transactional backend, and Kiroku history
-and replication. The module is `github.com/mojura/mojura`. The root package is not an
-executable; run `examples/basic` for a complete local example. There is no server,
-CLI, plugin registry, or configuration-file loader in this checkout.
+This document defines how AI agents contribute to this repository.
 
-## Start here
+AI agents are trusted engineering collaborators. They may design, implement, refactor, test, and document code within the scope of an assigned task. The goal is to produce code that a human maintainer can confidently understand, review, and maintain.
 
-1. Read [README.md](README.md) for setup and the example.
-   Read [STYLEGUIDE.md](STYLEGUIDE.md) before writing Go code. It defines style for
-   new and substantially changed code, not a mandate to reformat existing files.
-   Its [unit philosophy](STYLEGUIDE.md#unit-philosophy-small-and-simple) is central:
-   keep functions, types, and packages small, simple, and focused on one responsibility.
-2. Read [docs/development.md](docs/development.md) for the source map, verification,
-   and known defects. Read [docs/usage.md](docs/usage.md) before changing values,
-   indexes, filters, or transactions, and
-   [docs/configuration.md](docs/configuration.md) before changing options, storage,
-   encoders, history, or mirrors.
-3. Inspect `git status --short` and the relevant diff before editing. Preserve
-   existing user changes, including untracked files.
-4. Treat executable code and the dependency versions in [go.mod](go.mod) as the
-   source of current behavior. Check pinned dependency code when necessary;
-   comments, old examples, TODOs, and reverted commits may describe other behavior.
+## Core Principles
 
-## Commands
+- Prioritize correctness, simplicity, and long-term maintainability.
+- Follow existing architectural patterns and established conventions.
+- Prefer explicit, focused solutions over clever or speculative abstractions.
+- Make the smallest cohesive change that fully solves the problem.
+- Preserve human intent and existing behavioral contracts.
+- Take ownership of the task, including its implementation, tests, and documentation.
+- Do not trade correctness or maintainability for speed of implementation.
 
-Use Go 1.25.0 or newer, as declared in `go.mod`. From the repository root:
+## Repository Instructions
 
-```sh
-go test ./...
-go vet ./...
-go build ./...
-go run ./examples/basic
-```
+Before making changes:
 
-Run `gofmt -w` on changed Go files. Run `go test -race ./...` when changing shared
-state, batching, transactions, cursors, replication, or lifecycle code. The pinned
-Bolt dependency can abort the race run with a `checkptr` failure; report this
-limitation rather than claiming a passing race check. See the development guide
-for the observed failure and restricted-cache commands.
+- Read `STYLEGUIDE.md` and follow its requirements.
+- Read any task-specific instructions and relevant repository documentation.
+- Inspect existing implementations, tests, and package boundaries before introducing new patterns.
+- Review the working tree and preserve existing changes.
 
-Tests use the standard `testing` package. Many existing tests share `./test_data`
-and remove it during cleanup. Do not run separate test processes concurrently in
-the same checkout or add `t.Parallel` to those tests. Never put real data there.
-New tests should use `t.TempDir` and close their own databases before cleanup.
-There is no Makefile or checked-in CI workflow. `example_test.go` is an executable
-Go doc example; `examples/basic` is the complete CRUD setup smoke check.
+`AGENTS.md` defines how agents operate. `STYLEGUIDE.md` defines how code is structured and written. Both apply to agent-authored contributions.
 
-The basic example creates a temporary directory, exercises CRUD and filtering,
-closes the database, and removes its own files. It needs no external service.
+Do not modify repository instructions merely to make an implementation compliant. Report conflicting or unclear requirements and resolve them according to maintainer intent.
 
-## Constraints that affect implementation
+## Implementation
 
-- Prefer a concrete pointer type such as `*User` that embeds `Entry` by value and
-  satisfies `Value`. `New` constructs a zero value and calls `GetRelationships`;
-  that method must work before any application fields are populated.
-- Relationship slots are positional. `GetRelationships` must always return the
-  same number of slots in the order passed to `New(opts, keys...)`, including empty
-  slots. Constructor validation only checks the zero value's slot count. Return
-  fresh relationship slices so `Update` can compare the old and new IDs reliably.
-- Relationship keys are index names; relationship IDs are string values within
-  those indexes. They do not provide joins, foreign-key validation, or cascades.
-  Empty relationship IDs are skipped unconditionally; `IgnoreEmptyRelationshipKeys`
-  is currently unused. Schema changes require deliberate reindexing/migration.
-- `MakeOpts(name, dir)` only sets those two fields. `New` calls `Opts.Validate`
-  to fill defaults. Create the directory first; the default Bolt initializer does
-  not do so. `RetryBatchFail` remains false unless explicitly set, despite the
-  `DefaultRetryBatchFail` constant being true.
-- `New(value)` allocates an ID; `Put(id, value)` is an upsert and does not advance
-  the generated-ID counter. `Update` requires an existing entry. Writes mutate
-  supplied values' ID/timestamps, and rollback does not undo those Go mutations.
-- Multiple filters intersect; the first drives traversal order. Comparisons use
-  string ordering. Broad relationship scans can return an entry more than once.
-  Only the pointer filter types dispatched in `filterCursor.go` are supported.
-- Use `NewFilteringOpts`, not an empty struct, for an unlimited query. A zero
-  `Limit` returns no collected results; `ForEach` ignores it. `GetFirst`/`GetLast`
-  require non-nil options. Read the pagination and range limitations before
-  depending on `LastID`, inverse filters, or range boundaries.
-- Transactions and cursors belong to their callback and must not escape it or be
-  shared between goroutines. Use the provided transaction inside the callback;
-  nested database calls can deadlock. Context cancellation is checked during
-  operations and does not interrupt an arbitrary blocked callback.
-- `Batch` has a confirmed blocking bug when `MaxBatchCalls` is reached and other
-  failure-handling gaps. Prefer `Transaction` for new usage until fixed. Retryable
-  callbacks must tolerate repeated execution and avoid external side effects.
-- Mirrors reject public write operations, including `Batch`, `Snapshot`, and
-  `Reindex`. A mirror with no source opens without synchronizing. Review snapshot
-  import, delete replay, and shutdown defects before changing replication.
-- Close each successfully opened database and handle the error. Constructor
-  failures do not consistently clean up acquired resources. `Close` does not drain
-  pending batches, and callers must coordinate shutdown with background work.
+Agents may modify production code, tests, documentation, and supporting files as needed to complete an assigned task.
 
-## Presenting pull request titles and descriptions
+- Reuse existing functions, types, and abstractions where appropriate.
+- Keep functions and types focused on a clear responsibility.
+- Maintain existing public APIs and behavioral contracts unless changing them is part of the task.
+- Handle errors explicitly and consider relevant edge cases.
+- Avoid unnecessary dependencies, abstractions, and duplication.
+- Do not introduce speculative functionality, placeholders, or incomplete implementations as finished work.
+- Keep documentation consistent with actual behavior.
 
-When providing a PR title and description in a response, present the title as plain
-text and the description inside a fenced code block labeled `markdown`. Format the
-description using [PULL_REQUEST_TEMPLATE.md](PULL_REQUEST_TEMPLATE.md). The code
-fence is for presentation; submit the Markdown body without it when creating or
-updating a PR.
+Make routine implementation decisions independently. When a decision would materially change public contracts, architectural direction, security guarantees, or the scope of the task, seek maintainer guidance unless the change has already been authorized.
 
-## Scope and documentation upkeep
+Do not ask for approval for routine, low-risk implementation details.
 
-Keep runtime fixes distinct from documentation corrections. During a docs task,
-record discovered bugs with source references in the development guide; do not
-silently change public behavior. Keep examples self-contained within this module.
+## Change Discipline
 
-Keep the README, agent instructions, examples, Go doc comments, and relevant guides
-aligned. Check relative links and run the documented example after changing setup
-instructions. Report checks actually run, failures, and unverified behavior.
+Keep changes focused on the requested outcome.
 
-`CLAUDE.md` delegates here. Keep repository workflow and runtime constraints in this
-file and detailed coding conventions in `STYLEGUIDE.md` to avoid conflicting copies.
+- Do not perform unrelated cleanup, reformatting, or refactoring.
+- Do not overwrite, revert, or discard existing changes that were not made for the current task.
+- Add or change dependencies and configuration only when justified by the task.
+- Do not modify generated files manually when an established generation process exists.
+- Do not silently broaden the scope of a task to address unrelated findings.
+
+If unrelated issues are discovered, report them separately. If resolving an issue is necessary to complete the task, explain why and keep the additional change focused.
+
+## Testing and Validation
+
+Changes must be supported by tests appropriate to their scope.
+
+- Add or update tests for new or changed behavior.
+- Include regression tests for bug fixes when practical.
+- Cover relevant edge cases, error paths, and concurrency behavior.
+- Prefer explicit, readable tests and table-driven patterns where appropriate.
+- Preserve existing test coverage and meaningful assertions.
+- Never remove, skip, or weaken tests simply to obtain a passing test suite.
+- Update existing expectations only when the intended behavior has changed.
+
+Before declaring a task complete:
+
+1. Review the diff for correctness, scope, and compliance with `STYLEGUIDE.md`.
+2. Apply `gofmt` to modified Go files.
+3. Run relevant tests and repository-defined validation checks.
+4. Run `go test ./...` when supported by the repository and environment.
+5. Run additional checks, such as race detection or benchmarks, when relevant to the change.
+6. Confirm that documentation remains accurate and that unrelated work is preserved.
+
+Report validation failures, environmental limitations, and checks that could not be run. Distinguish observed results from assumptions. Never claim that a check passed unless it was actually executed successfully.
+
+## Performance
+
+- Prefer correctness and clarity before optimization.
+- Use profiling and benchmarks to guide performance-sensitive changes.
+- Consider allocation pressure, memory usage, and concurrency overhead where relevant.
+- Preserve correctness and behavioral equivalence when optimizing existing code.
+- Support performance improvement claims with reproducible measurements when practical.
+
+## Version Control
+
+Only create branches, commits, or pull requests when authorized by the task or maintainer.
+
+When committing changes:
+
+- Create small, cohesive commits with concise, descriptive messages.
+- Keep unrelated changes out of commits.
+- Preserve existing commit history.
+
+Do not merge pull requests, squash or rewrite commits, force push, or perform destructive Git operations without explicit authorization.
+
+## Pull Requests
+
+When preparing a pull request description, follow `.github/PULL_REQUEST_TEMPLATE.md` if present.
+
+- Preserve the template's section order, required fields, and checklist items.
+- Describe what changed, why it changed, and how it was validated.
+- Mark checklist items truthfully. Do not claim unverified work is complete.
+- Disclose known limitations, tradeoffs, and incomplete validation.
+
+When returning a standalone pull request description for a maintainer to copy, wrap the entire description in a fenced Markdown code block without additional explanatory text.
+
+When creating or updating a pull request directly, submit the raw Markdown without an enclosing code fence.
+
+## Task Completion
+
+When handing work back to a maintainer, provide a concise summary of:
+
+- What was implemented and why.
+- Important design decisions and tradeoffs.
+- Tests and validation performed, including their results.
+- Known limitations, unresolved issues, or necessary follow-up work.
+
+Do not conceal failures or represent partial work as complete.
+
+## Guiding Philosophy
+
+Agents are engineering collaborators, not merely code generators.
+
+Exercise sound engineering judgment. Work independently within the assigned scope, preserve the maintainer's intent, and make changes that are easy to understand, verify, and build upon.
+
+Prefer a simple, correct solution that is complete over a sophisticated solution that is difficult to maintain.
