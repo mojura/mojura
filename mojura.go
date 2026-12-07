@@ -2,8 +2,9 @@ package mojura
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
-	"log"
+	"io"
 	"path"
 	"sync"
 
@@ -57,49 +58,46 @@ var (
 // It fills and validates opts and checks the relationship count on a fresh T.
 // Prefer a concrete pointer type embedding Entry by value. Create opts.Dir before
 // calling New with the default backend. Close the database after successful use.
-// Initialization failures do not consistently clean up previously opened resources.
 func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error) {
-	var m Mojura[T]
-	if m, err = makeMojura[T](opts, relationships); err != nil {
-		return
-	}
-
-	// Initialize new batcher
-	m.b = newBatcher(&m)
-
-	mp = &m
-	return
-}
-
-func makeMojura[T Value](opts Opts, relationships []string) (m Mojura[T], err error) {
 	if err = opts.Validate(); err != nil {
-		return
+		return nil, err
 	}
 
-	m.make = makeType[T]()
-	t := m.make()
+	makeFn := makeType[T]()
+	t := makeFn()
 	if len(t.GetRelationships()) != len(relationships) {
-		err = ErrInvalidNumberOfRelationships
-		return
+		return nil, ErrInvalidNumberOfRelationships
 	}
 
 	if opts.Logger == nil {
 		opts.Logger = NewLogger()
 	}
 
-	m.out = opts.Logger
-	opts.OnLog = func(message string) { m.out.Info(message) }
-	opts.OnError = func(err error) { m.out.Error(err.Error()) }
-	m.opts = &opts
-	m.indexFmt = fmt.Sprintf("%s0%dd", "%", opts.IndexLength)
+	mp = &Mojura[T]{
+		make:     makeFn,
+		out:      opts.Logger,
+		opts:     &opts,
+		indexFmt: fmt.Sprintf("%s0%dd", "%", opts.IndexLength),
+	}
+	mp.b = newBatcher(mp)
 
-	if err = m.init(relationships); err != nil {
-		return
+	if opts.OnLog == nil {
+		opts.OnLog = func(message string) { mp.out.Info(message) }
 	}
 
-	log.Writer()
+	if opts.OnError == nil {
+		opts.OnError = func(err error) { mp.out.Error(err.Error()) }
+	}
 
-	return
+	if err = mp.init(relationships); err != nil {
+		if closeErr := mp.closeResources(); closeErr != nil {
+			return nil, stderrors.Join(err, closeErr)
+		}
+
+		return nil, err
+	}
+
+	return mp, nil
 }
 
 // Mojura stores typed values, relationship indexes, and Kiroku history.
@@ -128,48 +126,46 @@ type Mojura[T Value] struct {
 func (m *Mojura[T]) init(relationships []string) (err error) {
 	filename := path.Join(m.opts.Dir, m.opts.FullName()+".bdb")
 	if m.db, err = m.opts.Initializer.New(filename); err != nil {
-		return fmt.Errorf("error opening db for %s (%s): %v", m.opts.Name, m.opts.Dir, err)
+		return fmt.Errorf("error opening db for %s (%s): %w", m.opts.Name, m.opts.Dir, err)
 	}
 
 	// Set relationships
 	m.relationships = getRelationshipsAsBytes(relationships)
 
-	if err = m.db.Transaction(func(txn backend.Transaction) (err error) {
-		if _, err = txn.GetOrCreateBucket(entriesBktKey); err != nil {
-			return
-		}
-
-		if _, err = txn.GetOrCreateBucket(lookupsBktKey); err != nil {
-			return
-		}
-
-		if _, err = txn.GetOrCreateBucket(metaBktKey); err != nil {
-			return
-		}
-
-		var relationshipsBkt backend.Bucket
-		if relationshipsBkt, err = txn.GetOrCreateBucket(relationshipsBktKey); err != nil {
-			return
-		}
-
-		for _, relationship := range m.relationships {
-			if _, err = relationshipsBkt.GetOrCreateBucket(relationship); err != nil {
-				return
-			}
-		}
-
-		return
-	}); err != nil {
-		return
+	if err = m.db.Transaction(m.initBuckets); err != nil {
+		return err
 	}
 
-	if !m.opts.IsMirror {
-		err = m.primaryInitialization()
-	} else {
-		err = m.mirrorInitialization()
+	switch {
+	case !m.opts.IsMirror:
+		return m.primaryInitialization()
+	default:
+		return m.mirrorInitialization()
+	}
+}
+
+func (m *Mojura[T]) closeResources() (err error) {
+	var (
+		cErr  error
+		dbErr error
+	)
+
+	if m.b != nil {
+		m.b.Close()
 	}
 
-	return
+	switch {
+	case m.c != nil:
+		cErr = m.c.Close()
+	case m.p != nil:
+		cErr = m.p.Close()
+	}
+
+	if m.db != nil {
+		dbErr = m.db.Close()
+	}
+
+	return stderrors.Join(cErr, dbErr)
 }
 
 func (m *Mojura[T]) initBuckets(txn backend.Transaction) (err error) {
@@ -206,13 +202,12 @@ func (m *Mojura[T]) initRelationshipsBuckets(txn backend.Transaction) (err error
 func (m *Mojura[T]) primaryInitialization() (err error) {
 	if m.opts.Source != nil {
 		if err = kiroku.NewOneShotConsumer(m.opts.Options, m.opts.Source, m.onImport); err != nil {
-			return
+			return fmt.Errorf("error running one-shot consumer: %w", err)
 		}
 	}
 
 	if m.p, err = kiroku.NewProducer(m.opts.Options, m.opts.Source); err != nil {
-		err = fmt.Errorf("error initializing kiroku: %v", err)
-		return
+		return fmt.Errorf("error initializing kiroku: %w", err)
 	}
 
 	m.c = m.p
@@ -221,99 +216,114 @@ func (m *Mojura[T]) primaryInitialization() (err error) {
 
 func (m *Mojura[T]) mirrorInitialization() (err error) {
 	if m.opts.Source == nil {
-		return
+		return nil
 	}
 
 	if m.c, err = kiroku.NewConsumer(m.opts.Options, m.opts.Source, m.onImport); err != nil {
-		err = fmt.Errorf("error initializing kiroku: %v", err)
-		return
+		return fmt.Errorf("error initializing kiroku: %w", err)
 	}
 
-	return
+	return nil
 }
 
 func (m *Mojura[T]) buildHistory() (err error) {
 	var meta kiroku.Meta
 	if meta, err = m.p.Meta(); err != nil {
-		return
+		return err
 	}
 
 	if meta.LastProcessedTimestamp > 0 {
-		return
+		return nil
 	}
 
 	var hasEntries bool
 	if err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		hasEntries, err = m.hasEntries(txn)
-		return
+		return err
 	}); err != nil {
-		return
+		return err
 	}
 
 	if !hasEntries {
-		return
+		return nil
 	}
 
 	var n int64
 	m.out.Info("Found populated database with an empty history file, building history file from database entries")
 	if err = m.importTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		if n, err = m.dumpHistory(txn); err != nil {
-			err = fmt.Errorf("error encountered while dumping to history file: %v", err)
-			return
+			return fmt.Errorf("error encountered while dumping to history file: %w", err)
 		}
 
-		return
+		return nil
 	}); err != nil {
-		return
+		return err
 	}
 
 	m.out.Info("Appended %d blocks to the history file", n)
-	return
+	return nil
 }
 
 func (m *Mojura[T]) dumpHistory(txn *Transaction[T]) (n int64, err error) {
 	var bkt backend.Bucket
 	if bkt, err = txn.getEntriesBucket(); err != nil {
-		err = fmt.Errorf("error getting entries bucket: %v", err)
-		return
+		return 0, fmt.Errorf("error getting entries bucket: %w", err)
 	}
 
-	var lastIndex uint64
-	if err = m.p.Transaction(func(txn *kiroku.Transaction) (err error) {
+	var (
+		lastIndex  uint64
+		hasNumeric bool
+	)
+
+	if err = m.p.Transaction(func(ktxn *kiroku.Transaction) (err error) {
 		cur := bkt.Cursor()
-		aw := action.MakeWriter(txn)
+		aw := action.MakeWriter(ktxn)
 		for key, value := cur.First(); len(key) > 0; key, value = cur.Next() {
-			if err = aw.Write(key, value); err != nil {
-				return
+			if err = txn.cc.isDone(); err != nil {
+				return err
 			}
 
-			if parsed, err := parseIDAsIndex(key); err == nil {
+			if err = aw.Write(key, value); err != nil {
+				return err
+			}
+
+			var (
+				parsed   uint64
+				parseErr error
+			)
+
+			if parsed, parseErr = parseIDAsIndex(key); parseErr == nil && (!hasNumeric || parsed > lastIndex) {
 				lastIndex = parsed
+				hasNumeric = true
 			}
 
 			n++
 		}
 
-		return
+		return nil
 	}); err != nil {
-		return
+		return n, err
 	}
 
-	txn.setIndex(lastIndex + 1)
-	return
+	if hasNumeric && lastIndex+1 > txn.meta.CurrentIndex {
+		txn.setIndex(lastIndex + 1)
+	}
+
+	return n, nil
 }
 
 func (m *Mojura[T]) purge(txn backend.Transaction) (err error) {
-	if err = txn.DeleteBucket(lookupsBktKey); err != nil {
-		return
+	keys := [][]byte{
+		entriesBktKey,
+		lookupsBktKey,
+		metaBktKey,
+		relationshipsBktKey,
 	}
 
-	if err = txn.DeleteBucket(metaBktKey); err != nil {
-		return
-	}
-
-	if err = txn.DeleteBucket(relationshipsBktKey); err != nil {
-		return
+	for _, key := range keys {
+		if err = txn.DeleteBucket(key); err != nil {
+			return fmt.Errorf("purge bucket %q: %w", string(key), err)
+		}
 	}
 
 	return m.initBuckets(txn)
@@ -352,10 +362,13 @@ func (m *Mojura[T]) importReader(txn *Transaction[T], t kiroku.Type, r *kiroku.R
 	var sw stopwatch.Stopwatch
 	sw.Start()
 	if t == kiroku.TypeSnapshot {
-		// Snapshot import resets indexes and metadata; purge currently retains entries.
+		// Snapshot import resets entries, indexes, and metadata.
 		if err = m.purge(txn.txn); err != nil {
-			return
+			return err
 		}
+
+		txn.meta = metadata{}
+		txn.metaUpdated = true
 	}
 
 	var count int
@@ -363,27 +376,23 @@ func (m *Mojura[T]) importReader(txn *Transaction[T], t kiroku.Type, r *kiroku.R
 	if err = r.ForEach(0, func(b kiroku.Block) (err error) {
 		count++
 		return txn.processBlock(b)
-	}); err != nil {
-		err = fmt.Errorf("Mojura.importReader(): error during r.ForEach: %v", err)
-		return
+	}); err != nil && !stderrors.Is(err, io.EOF) {
+		return fmt.Errorf("Mojura.importReader(): error during r.ForEach: %w", err)
 	}
 
 	m.out.Info("Successfully processed %d blocks in %v", count, sw.Stop())
-	return
+	return nil
 }
 
 func (m *Mojura[T]) transaction(fn func(backend.Transaction, *kiroku.Transaction) (Transaction[T], error)) (err error) {
-	err = m.db.Transaction(func(txn backend.Transaction) (err error) {
+	return m.db.Transaction(func(txn backend.Transaction) (err error) {
 		var t Transaction[T]
-		err = m.p.Transaction(func(ktxn *kiroku.Transaction) (err error) {
-			t, err = fn(txn, ktxn)
-			return
-		})
 		defer t.teardown()
-		return
+		return m.p.Transaction(func(ktxn *kiroku.Transaction) (err error) {
+			t, err = fn(txn, ktxn)
+			return err
+		})
 	})
-
-	return
 }
 
 func (m *Mojura[T]) runTransaction(ctx context.Context, txn backend.Transaction, bw action.BlockWriter, fn TransactionFn[T]) (t Transaction[T], err error) {
@@ -391,7 +400,7 @@ func (m *Mojura[T]) runTransaction(ctx context.Context, txn backend.Transaction,
 	if bw != nil {
 		// We only need to load meta for write transactions
 		if err = t.loadMeta(); err != nil {
-			return
+			return t, err
 		}
 		defer func() {
 			if err == nil {
@@ -399,7 +408,7 @@ func (m *Mojura[T]) runTransaction(ctx context.Context, txn backend.Transaction,
 			}
 		}()
 	}
-	errCh := make(chan error)
+	errCh := make(chan error, 1)
 
 	// Call function from within goroutine
 	go func() {
@@ -412,49 +421,55 @@ func (m *Mojura[T]) runTransaction(ctx context.Context, txn backend.Transaction,
 	case <-t.cc.Done():
 		// Context is done, attempt to set error from Context
 		if err = t.cc.Err(); err != nil {
-			return
+			return t, err
 		}
 
 		err = ErrContextCancelled
 	}
 
-	return
+	return t, err
 }
 
 func (m *Mojura[T]) importTransaction(ctx context.Context, fn func(*Transaction[T]) error) (err error) {
-	err = m.db.Transaction(func(txn backend.Transaction) (err error) {
+	return m.db.Transaction(func(txn backend.Transaction) (err error) {
 		var t Transaction[T]
-		t, err = m.runTransaction(ctx, txn, nopBW, fn)
 		defer t.teardown()
-		return
+		t, err = m.runTransaction(ctx, txn, nopBW, fn)
+		return err
 	})
-
-	return
 }
 
 func (m *Mojura[T]) hasEntries(txn *Transaction[T]) (ok bool, err error) {
 	var bkt backend.Bucket
 	if bkt, err = txn.getEntriesBucket(); err != nil {
-		err = fmt.Errorf("error getting entries bucket: %v", err)
-		return
+		return false, fmt.Errorf("error getting entries bucket: %w", err)
 	}
 
-	ok = hasEntries(bkt)
-	return
+	return hasEntries(bkt), nil
 }
 
 func (m *Mojura[T]) copyEntries(txn *Transaction[T]) (err error) {
 	var bkt backend.Bucket
 	if bkt, err = txn.getEntriesBucket(); err != nil {
-		return
+		return err
 	}
 
 	writeFn := func(ss *kiroku.Snapshot) (err error) {
 		aw := action.MakeWriter(ss)
-		return bkt.ForEach(aw.Write)
+		return bkt.ForEach(func(key, value []byte) (err error) {
+			if err = txn.cc.isDone(); err != nil {
+				return err
+			}
+
+			return aw.Write(key, value)
+		})
 	}
 
-	return m.p.Snapshot(writeFn)
+	if err = m.p.Snapshot(writeFn); err != nil {
+		return fmt.Errorf("snapshot entries: %w", err)
+	}
+
+	return nil
 }
 
 func (m *Mojura[T]) reindex(txn *Transaction[T]) (err error) {
@@ -666,16 +681,17 @@ func (m *Mojura[T]) Transaction(ctx context.Context, fn func(*Transaction[T]) er
 	m.mux.RLock()
 	defer m.mux.RUnlock()
 
-	if m.opts.IsMirror {
-		err = ErrMirrorCannotPerformWriteActions
-		return
+	if m.closed {
+		return errors.ErrIsClosed
 	}
 
-	err = m.transaction(func(txn backend.Transaction, ktxn *kiroku.Transaction) (Transaction[T], error) {
+	if m.opts.IsMirror {
+		return ErrMirrorCannotPerformWriteActions
+	}
+
+	return m.transaction(func(txn backend.Transaction, ktxn *kiroku.Transaction) (Transaction[T], error) {
 		return m.runTransaction(ctx, txn, ktxn, fn)
 	})
-
-	return
 }
 
 // ReadTransaction runs fn with a read-only backend transaction.
@@ -684,24 +700,31 @@ func (m *Mojura[T]) Transaction(ctx context.Context, fn func(*Transaction[T]) er
 func (m *Mojura[T]) ReadTransaction(ctx context.Context, fn func(*Transaction[T]) error) (err error) {
 	m.mux.RLock()
 	defer m.mux.RUnlock()
-	err = m.db.ReadTransaction(func(txn backend.Transaction) (err error) {
-		var t Transaction[T]
-		t, err = m.runTransaction(ctx, txn, nil, fn)
-		t.teardown()
-		return
-	})
 
-	return
+	if m.closed {
+		return errors.ErrIsClosed
+	}
+
+	return m.db.ReadTransaction(func(txn backend.Transaction) (err error) {
+		var t Transaction[T]
+		defer t.teardown()
+		t, err = m.runTransaction(ctx, txn, nil, fn)
+		return err
+	})
 }
 
 // Batch groups concurrent callbacks into a write transaction.
 // Callbacks may be repeated when RetryBatchFail is enabled.
-// Known limitation: a size-triggered flush returns a nil completion channel and
-// blocks its caller. Commit errors can also be lost; prefer Transaction until fixed.
 func (m *Mojura[T]) Batch(ctx context.Context, fn func(*Transaction[T]) error) (err error) {
+	m.mux.RLock()
+	closed := m.closed
+	m.mux.RUnlock()
+	if closed {
+		return errors.ErrIsClosed
+	}
+
 	if m.opts.IsMirror {
-		err = ErrMirrorCannotPerformWriteActions
-		return
+		return ErrMirrorCannotPerformWriteActions
 	}
 
 	return <-m.b.Append(ctx, fn)
@@ -710,54 +733,78 @@ func (m *Mojura[T]) Batch(ctx context.Context, fn func(*Transaction[T]) error) (
 // Snapshot writes stored entry bytes to a Kiroku snapshot on a primary.
 // Export to Source is handled by Kiroku and may complete after this call returns.
 func (m *Mojura[T]) Snapshot(ctx context.Context) (err error) {
-	if m.opts.IsMirror {
-		err = ErrMirrorCannotPerformWriteActions
-		return
+	m.mux.RLock()
+	defer m.mux.RUnlock()
+
+	if m.closed {
+		return errors.ErrIsClosed
 	}
 
-	err = m.db.Transaction(func(btxn backend.Transaction) (err error) {
+	if m.opts.IsMirror {
+		return ErrMirrorCannotPerformWriteActions
+	}
+
+	return m.db.ReadTransaction(func(btxn backend.Transaction) (err error) {
 		txn := newTransaction(ctx, m, btxn, nil)
+		defer txn.teardown()
 		return m.copyEntries(&txn)
 	})
-
-	return
 }
 
 // Reindex deletes and rebuilds all relationship indexes in one backend write
 // transaction. It does not rewrite entries or history and is unavailable on mirrors.
 func (m *Mojura[T]) Reindex(ctx context.Context) (err error) {
-	if m.opts.IsMirror {
-		err = ErrMirrorCannotPerformWriteActions
-		return
-	}
+	m.mux.RLock()
+	defer m.mux.RUnlock()
 
-	err = m.db.Transaction(func(btxn backend.Transaction) (err error) {
-		txn := newTransaction(ctx, m, btxn, nil)
-		return m.reindex(&txn)
-	})
-
-	return
-}
-
-// Close closes the backend, then the Kiroku producer or consumer.
-// It does not drain pending batches; callers must coordinate shutdown with work.
-// A second call returns github.com/gdbu/errors.ErrIsClosed.
-func (m *Mojura[T]) Close() (err error) {
-	m.mux.Lock()
-	defer m.mux.Unlock()
 	if m.closed {
 		return errors.ErrIsClosed
 	}
 
-	m.closed = true
-
-	var errs errors.ErrorList
-	errs.Push(m.db.Close())
-	if m.c != nil {
-		errs.Push(m.c.Close())
+	if m.opts.IsMirror {
+		return ErrMirrorCannotPerformWriteActions
 	}
 
-	return errs.Err()
+	return m.db.Transaction(func(btxn backend.Transaction) (err error) {
+		txn := newTransaction(ctx, m, btxn, nil)
+		defer txn.teardown()
+		return m.reindex(&txn)
+	})
+}
+
+// Close closes the Kiroku producer or consumer, then the backend.
+// It does not drain pending batches; callers must coordinate shutdown with work.
+// A second call returns github.com/gdbu/errors.ErrIsClosed.
+func (m *Mojura[T]) Close() (err error) {
+	m.mux.Lock()
+	if m.closed {
+		m.mux.Unlock()
+		return errors.ErrIsClosed
+	}
+
+	m.closed = true
+	b := m.b
+	c := m.c
+	db := m.db
+	m.mux.Unlock()
+
+	if b != nil {
+		b.Close()
+	}
+
+	var cErr error
+	if c != nil {
+		cErr = c.Close()
+	}
+
+	m.mux.Lock()
+	var dbErr error
+	if db != nil {
+		dbErr = db.Close()
+	}
+	m.mux.Unlock()
+
+	return stderrors.Join(cErr, dbErr)
 }
 
 type closer interface {

@@ -5,10 +5,19 @@ import (
 	"sync"
 )
 
-func newContextContainer(ctx context.Context) *contextContainer {
-	var c contextContainer
-	c.ctx = ctx
-	return &c
+func newContextContainer(ctx context.Context) (out *contextContainer) {
+	c := &contextContainer{
+		ctx:  ctx,
+		done: make(chan struct{}),
+	}
+
+	if ctx != nil && ctx.Done() != nil {
+		cancel := make(chan struct{})
+		c.cancel = cancel
+		go c.waitForClose(ctx, cancel)
+	}
+
+	return c
 }
 
 type contextContainer struct {
@@ -18,8 +27,9 @@ type contextContainer struct {
 	cancel chan struct{}
 	done   chan struct{}
 
-	err    error
-	closed bool
+	err        error
+	closed     bool
+	doneClosed bool
 }
 
 func (c *contextContainer) isDone() (err error) {
@@ -28,85 +38,101 @@ func (c *contextContainer) isDone() (err error) {
 	// Check to see if context is done
 	if !isDone(c.ctx) {
 		// Context is not done, return
-		return
+		return nil
 	}
 
 	// Attempt to get error from context
 	if err = c.ctx.Err(); err != nil {
 		// Context has an error, return
-		return
+		return err
 	}
 
 	// Set error as default cancelled error
-	err = ErrContextCancelled
-	return
+	return ErrContextCancelled
 }
 
 func (c *contextContainer) cancelCurrent() {
-	select {
-	case c.cancel <- struct{}{}:
-	default:
+	if c.cancel == nil {
+		return
 	}
+
+	close(c.cancel)
+	c.cancel = nil
+}
+
+func (c *contextContainer) closeDone() {
+	if c.doneClosed {
+		return
+	}
+
+	c.doneClosed = true
+	closeSema(c.done)
 }
 
 func (c *contextContainer) update(ctx context.Context) (ok bool) {
 	c.mux.Lock()
 	defer c.mux.Unlock()
 	if c.closed {
-		return
+		return false
 	}
+
+	// Cancel current context waiter if exists
+	c.cancelCurrent()
 
 	// Set context
 	c.ctx = ctx
-	// Set true
-	ok = true
-	// Cancel current context waiter if exists
-	c.cancelCurrent()
-	// Start new context waiter
-	go c.waitForClose()
-	return
+
+	if ctx != nil && ctx.Done() != nil {
+		cancel := make(chan struct{})
+		c.cancel = cancel
+		go c.waitForClose(ctx, cancel)
+	}
+
+	return true
 }
 
-func (c *contextContainer) getContext() (ctx context.Context) {
-	c.mux.RLock()
-	defer c.mux.RUnlock()
-	ctx = c.ctx
-	return
+func (c *contextContainer) setContext(ctx context.Context) {
+	c.mux.Lock()
+	if !c.closed {
+		c.ctx = ctx
+	}
+	c.mux.Unlock()
 }
 
-func (c *contextContainer) waitForClose() {
-	ctx := c.getContext()
-
+func (c *contextContainer) waitForClose(ctx context.Context, cancel chan struct{}) {
 	select {
 	case <-ctx.Done():
-		c.setError(ctx.Err())
-		closeSema(c.done)
-	case <-c.cancel:
+		c.mux.Lock()
+		if !c.closed && c.cancel == cancel {
+			c.err = ctx.Err()
+			c.closeDone()
+			c.cancel = nil
+		}
+		c.mux.Unlock()
+	case <-cancel:
 	}
 }
 
-func (c *contextContainer) setError(err error) {
-	c.mux.Lock()
-	defer c.mux.Unlock()
-	c.err = err
-}
-
 func (c *contextContainer) Done() <-chan struct{} {
+	c.mux.RLock()
+	defer c.mux.RUnlock()
 	return c.done
 }
 
 func (c *contextContainer) Err() (err error) {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
-	err = c.err
-	return
+	return c.err
 }
 
 func (c *contextContainer) Close() {
 	c.mux.Lock()
 	defer c.mux.Unlock()
-	c.cancelCurrent()
-	closeSema(c.done)
-	closeSema(c.cancel)
+	if c.closed {
+		return
+	}
+
 	c.closed = true
+	c.cancelCurrent()
+	c.closeDone()
 }
