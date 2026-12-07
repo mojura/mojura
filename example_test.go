@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/mojura/mojura"
+	"github.com/mojura/mojura/filters"
 )
 
 // Record is an example entry stored in a Mojura database.
@@ -131,4 +132,79 @@ func ExampleMojura_Get() {
 	}
 
 	fmt.Printf("Read: %s\n", fetched.Message)
+}
+
+func ExampleMojura_GetFiltered() {
+	var (
+		dir     string
+		db      *mojura.Mojura[*Record]
+		matches []*Record
+		err     error
+	)
+
+	if dir, err = os.MkdirTemp("", "mojura-example-"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+
+	if db, err = mojura.New[*Record](mojura.MakeOpts("messages", dir), "owners", "tags"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer db.Close()
+
+	if _, err = db.New(&Record{
+		OwnerID: "user_1",
+		Tags:    []string{"go", "databases"},
+		Message: "Hello, Mojura!",
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	query := mojura.NewFilteringOpts(filters.Match("owners", "user_1"))
+	if matches, _, err = db.GetFiltered(query); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Printf("Owner matches: %d\n", len(matches))
+}
+
+func ExampleMojura_ForEach() {
+	var (
+		dir string
+		db  *mojura.Mojura[*Record]
+		err error
+	)
+
+	if dir, err = os.MkdirTemp("", "mojura-example-"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+
+	if db, err = mojura.New[*Record](mojura.MakeOpts("messages", dir), "owners", "tags"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer db.Close()
+
+	if _, err = db.New(&Record{
+		OwnerID: "user_1",
+		Tags:    []string{"go", "databases"},
+		Message: "Hello, Mojura!",
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	if err = db.ForEach(func(id string, value *Record) error {
+		fmt.Printf("Iterated %s: %s\n", id, value.Message)
+		return nil
+	}, nil); err != nil {
+		fmt.Println(err)
+		return
+	}
 }
