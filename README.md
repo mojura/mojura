@@ -14,8 +14,6 @@ stores typed values in a transactional key/value backend, uses Bolt by default,
 and integrates Kiroku for history, snapshots, and replication. Relationships are
 application-defined secondary indexes, including many-to-many memberships.
 
-![Mojura billboard](mojura-billboard.png)
-
 ## Start here
 
 - [Usage](docs/usage.md): value types, relationships, CRUD, filtering, pagination,
