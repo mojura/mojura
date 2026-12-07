@@ -172,41 +172,43 @@ func (t *Transaction[T]) deleteEntry(entryID []byte) (err error) {
 
 func (t *Transaction[T]) setRelationships(relationships Relationships, entryID []byte) (err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return err
+	}
+
+	if len(relationships) > len(t.m.relationships) {
+		return ErrInvalidNumberOfRelationships
 	}
 
 	for i, relationship := range relationships {
 		relationshipKey := t.m.relationships[i]
 		for _, relationshipID := range relationship {
 			if err = t.setRelationship(relationshipKey, []byte(relationshipID), entryID); err != nil {
-				return
+				return err
 			}
 		}
 	}
 
-	return
+	return nil
 }
 
 func (t *Transaction[T]) setRelationship(relationship, relationshipID, entryID []byte) (err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return err
 	}
 
 	if len(relationshipID) == 0 {
 		// Unset relationship IDs can be ignored
-		return
+		return nil
 	}
 
 	var relationshipBkt backend.Bucket
 	if relationshipBkt, err = t.getRelationshipBucket(relationship); err != nil {
-		err = fmt.Errorf("error getting relationship bucket <%s>: %v", relationship, err)
-		return
+		return fmt.Errorf("error getting relationship bucket <%s>: %w", relationship, err)
 	}
 
 	var bkt backend.Bucket
 	if bkt, err = relationshipBkt.GetOrCreateBucket(relationshipID); err != nil {
-		err = fmt.Errorf("error getting bucket for relationship ID <%s>: %v", relationshipID, err)
-		return
+		return fmt.Errorf("error getting bucket for relationship ID <%s>: %w", relationshipID, err)
 	}
 
 	return bkt.Put(entryID, nil)
@@ -214,47 +216,55 @@ func (t *Transaction[T]) setRelationship(relationship, relationshipID, entryID [
 
 func (t *Transaction[T]) unsetRelationships(relationships Relationships, entryID []byte) (err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return err
 	}
 
 	for i, relationship := range relationships {
+		if i >= len(t.m.relationships) {
+			break
+		}
+
 		relationshipKey := t.m.relationships[i]
 		for _, relationshipID := range relationship {
 			if err = t.unsetRelationship(relationshipKey, []byte(relationshipID), entryID); err != nil {
-				return
+				return err
 			}
 		}
 	}
 
-	return
+	return nil
 }
 
 func (t *Transaction[T]) unsetRelationship(relationship, relationshipID, entryID []byte) (err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return err
+	}
+
+	if len(relationshipID) == 0 {
+		return nil
 	}
 
 	var relationshipBkt backend.Bucket
 	// Get relationship key parent bucket
 	if relationshipBkt, err = t.getRelationshipBucket(relationship); err != nil {
-		return
+		return err
 	}
 
 	var bkt backend.Bucket
 	// Get bucket for the given relationship ID within the relationship key parent bucket
 	if bkt = relationshipBkt.GetBucket(relationshipID); bkt == nil {
-		return
+		return nil
 	}
 
 	// Delete entry in bucket by entry ID
 	if err = bkt.Delete(entryID); err != nil {
-		return
+		return err
 	}
 
 	// Check to see if relationship ID bucket has any entries left
 	if hasEntries(bkt) {
 		// Bucket has entries, return
-		return
+		return nil
 	}
 
 	// No more entries exist for this relationship, delete bucket
@@ -263,7 +273,11 @@ func (t *Transaction[T]) unsetRelationship(relationship, relationshipID, entryID
 
 func (t *Transaction[T]) updateRelationships(entryID []byte, orig, new Relationships) (err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return err
+	}
+
+	if len(new) > len(t.m.relationships) {
+		return ErrInvalidNumberOfRelationships
 	}
 
 	for i, relationship := range new {
@@ -276,31 +290,44 @@ func (t *Transaction[T]) updateRelationships(entryID []byte, orig, new Relations
 		}
 
 		var origR Relationship
-		if orig != nil {
+		if i < len(orig) {
 			origR = orig[i]
 		}
 
 		if err = relationship.delta(origR, onAdd, onRemove); err != nil {
-			return
+			return err
 		}
 	}
 
-	return
+	for i := len(new); i < len(orig) && i < len(t.m.relationships); i++ {
+		for _, relationshipID := range orig[i] {
+			if err = t.unsetRelationship(t.m.relationships[i], []byte(relationshipID), entryID); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 // getFirst finds the first match using non-nil options, or returns ErrEntryNotFound.
 func (t *Transaction[T]) getFirst(o *FilteringOpts) (value T, err error) {
+	if o == nil {
+		o = &FilteringOpts{}
+	}
+
 	var cur IDCursor
 	if cur, err = t.idCursor(o.Filters); err != nil {
-		return
+		return value, err
 	}
 
 	var entryID string
-	if entryID, err = getFirstID(cur, o.LastID, false); err == Break {
-		err = ErrEntryNotFound
-		return
-	} else if err != nil {
-		return
+	entryID, err = getFirstID(cur, o.LastID, false)
+	switch {
+	case err == Break:
+		return value, ErrEntryNotFound
+	case err != nil:
+		return value, err
 	}
 
 	return t.get([]byte(entryID))
@@ -309,17 +336,22 @@ func (t *Transaction[T]) getFirst(o *FilteringOpts) (value T, err error) {
 // getLast will attempt to get the last entry which matches the provided filters
 // The options must be non-nil. It returns ErrEntryNotFound if no match is found.
 func (t *Transaction[T]) getLast(o *FilteringOpts) (value T, err error) {
+	if o == nil {
+		o = &FilteringOpts{}
+	}
+
 	var cur IDCursor
 	if cur, err = t.idCursor(o.Filters); err != nil {
-		return
+		return value, err
 	}
 
 	var entryID string
-	if entryID, err = getFirstID(cur, o.LastID, true); err == Break {
-		err = ErrEntryNotFound
-		return
-	} else if err != nil {
-		return
+	entryID, err = getFirstID(cur, o.LastID, true)
+	switch {
+	case err == Break:
+		return value, ErrEntryNotFound
+	case err != nil:
+		return value, err
 	}
 
 	return t.get([]byte(entryID))
@@ -339,12 +371,12 @@ func (t *Transaction[T]) appendFiltered(in []T, o *FilteringOpts) (out []T, last
 	}
 
 	if o.Limit == 0 {
-		return
+		return in, "", nil
 	}
 
 	var c Cursor[T]
 	if c, err = t.cursor(o.Filters); err != nil {
-		return
+		return nil, "", err
 	}
 
 	var count int64
@@ -356,10 +388,10 @@ func (t *Transaction[T]) appendFiltered(in []T, o *FilteringOpts) (out []T, last
 			return Break
 		}
 
-		return
+		return nil
 	})
 
-	return
+	return out, lastID, err
 }
 
 func (t *Transaction[T]) appendFilteredIDs(in []string, o *FilteringOpts) (out []string, lastID string, err error) {
@@ -368,12 +400,12 @@ func (t *Transaction[T]) appendFilteredIDs(in []string, o *FilteringOpts) (out [
 	}
 
 	if o.Limit == 0 {
-		return
+		return in, "", nil
 	}
 
 	var c Cursor[T]
 	if c, err = t.cursor(o.Filters); err != nil {
-		return
+		return nil, "", err
 	}
 
 	var count int64
@@ -385,10 +417,10 @@ func (t *Transaction[T]) appendFilteredIDs(in []string, o *FilteringOpts) (out [
 			return Break
 		}
 
-		return
+		return nil
 	})
 
-	return
+	return out, lastID, err
 }
 
 func (t *Transaction[T]) forEachWithCursor(c Cursor[T], o *FilteringOpts, fn ForEachFn[T]) (err error) {
@@ -412,26 +444,32 @@ func (t *Transaction[T]) forEachWithCursor(c Cursor[T], o *FilteringOpts, fn For
 
 func (t *Transaction[T]) new(val T) (created T, err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return created, err
 	}
 
-	index := t.meta.CurrentIndex
-	t.setIndex(index + 1)
+	prevIndex := t.meta.CurrentIndex
+	prevUpdated := t.metaUpdated
+	t.setIndex(prevIndex + 1)
 
 	// Create a padded entry ID from index value
-	entryID := []byte(fmt.Sprintf(t.m.indexFmt, index))
+	entryID := []byte(fmt.Sprintf(t.m.indexFmt, prevIndex))
 
-	return t.put(entryID, val)
+	if created, err = t.put(entryID, val); err != nil {
+		t.meta.CurrentIndex = prevIndex
+		t.metaUpdated = prevUpdated
+		return created, err
+	}
+
+	return created, nil
 }
 
 func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (updated T, err error) {
 	if len(entryID) == 0 {
-		err = ErrEmptyEntryID
-		return
+		return updated, ErrEmptyEntryID
 	}
 
 	if err = t.cc.isDone(); err != nil {
-		return
+		return updated, err
 	}
 
 	var (
@@ -445,38 +483,35 @@ func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (u
 		relationships = orig.GetRelationships()
 	case err == ErrEntryNotFound && allowInsert:
 	default:
-		return
+		return updated, err
 	}
 
 	var modified T
 	if modified, err = fn(orig); err != nil {
-		return
+		return updated, err
 	}
 
-	setEssetialValues(entryID, modified)
+	setEssentialValues(entryID, modified)
 
 	// Update relationships (if needed)
 	if err = t.updateRelationships(entryID, relationships, modified.GetRelationships()); err != nil {
-		err = fmt.Errorf("error updating relationships: %v", err)
-		return
+		return updated, fmt.Errorf("error updating relationships: %w", err)
 	}
 
 	if err = t.insertEntry(entryID, modified); err != nil {
-		return
+		return updated, err
 	}
 
-	updated = modified
-	return
+	return modified, nil
 }
 
 func (t *Transaction[T]) update(entryID []byte, fn UpdateFn[T]) (updated T, err error) {
 	return t.edit(entryID, func(in T) (out T, err error) {
 		if err = fn(in); err != nil {
-			return
+			return out, err
 		}
 
-		out = in
-		return
+		return in, nil
 	}, false)
 }
 
@@ -485,33 +520,33 @@ func (t *Transaction[T]) put(entryID []byte, val T) (updated T, err error) {
 }
 
 func (t *Transaction[T]) delete(entryID []byte) (deleted T, err error) {
+	if len(entryID) == 0 {
+		return deleted, ErrEmptyEntryID
+	}
+
 	if err = t.cc.isDone(); err != nil {
-		return
+		return deleted, err
 	}
 
 	var val T
 	if val, err = t.get(entryID); err != nil {
-		err = fmt.Errorf("error finding entry <%s>: %v", entryID, err)
-		return
+		return deleted, fmt.Errorf("error finding entry <%s>: %w", entryID, err)
 	}
 
 	if err = t.deleteEntry(entryID); err != nil {
-		err = fmt.Errorf("error removing entry <%s>: %v", entryID, err)
-		return
+		return deleted, fmt.Errorf("error removing entry <%s>: %w", entryID, err)
 	}
 
 	if err = t.unsetRelationships(val.GetRelationships(), entryID); err != nil {
-		err = fmt.Errorf("error unsetting relationships: %v", err)
-		return
+		return deleted, fmt.Errorf("error unsetting relationships: %w", err)
 	}
 
 	aw := action.MakeWriter(t.bw)
 	if err = aw.Delete(entryID); err != nil {
-		return
+		return deleted, err
 	}
 
-	deleted = val
-	return
+	return val, nil
 }
 
 func (t *Transaction[T]) loadMeta() (err error) {
@@ -560,41 +595,60 @@ func (t *Transaction[T]) setIndex(index uint64) {
 func (t *Transaction[T]) processBlock(b kiroku.Block) (err error) {
 	var a action.Action
 	if err = enkodo.NewReader(bytes.NewReader(b)).Decode(&a); err != nil {
-		return
+		return err
 	}
 
 	switch a.Type {
 	case action.TypeWrite:
 		var val T
 		if val, err = t.m.newValueFromBytes(a.Value); err != nil {
-			err = fmt.Errorf("processBlock(): error getting new value from bytes: %v", err)
-			return
+			return fmt.Errorf("processBlock(): error getting new value from bytes: %w", err)
 		}
 
-		var idx uint64
-		if idx, err = parseIDAsIndex(a.Key); err == nil && idx >= t.meta.CurrentIndex {
+		var (
+			idx      uint64
+			parseErr error
+		)
+		if idx, parseErr = parseIDAsIndex(a.Key); parseErr == nil && idx >= t.meta.CurrentIndex {
 			t.setIndex(idx + 1)
 		}
 
 		if _, err = t.put(a.Key, val); err != nil {
-			err = fmt.Errorf("processBlock(): error putting entry <%s>: %v", string(a.Key), err)
-			return
+			return fmt.Errorf("processBlock(): error putting entry <%s>: %w", string(a.Key), err)
 		}
 
-		return
+		return nil
 	case action.TypeDelete:
-		if err = t.deleteEntry(a.Key); err != nil {
-			err = fmt.Errorf("processBlock(): error deleting entry <%s>: %v", string(a.Key), err)
-			return
+		var (
+			val    T
+			getErr error
+		)
+		val, getErr = t.get(a.Key)
+		if getErr != nil && getErr != ErrEntryNotFound {
+			return fmt.Errorf("processBlock(): error getting entry <%s>: %w", string(a.Key), getErr)
 		}
 
-		return
+		if err = t.deleteEntry(a.Key); err != nil {
+			return fmt.Errorf("processBlock(): error deleting entry <%s>: %w", string(a.Key), err)
+		}
+
+		if getErr == nil {
+			if err = t.unsetRelationships(val.GetRelationships(), a.Key); err != nil {
+				return fmt.Errorf("processBlock(): error unsetting relationships <%s>: %w", string(a.Key), err)
+			}
+		}
+
+		return nil
 	}
 
-	return
+	return nil
 }
 
 func (t *Transaction[T]) teardown() {
+	if t.cc != nil {
+		t.cc.Close()
+	}
+
 	t.txn = nil
 	t.m = nil
 }

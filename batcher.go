@@ -2,6 +2,7 @@ package mojura
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"sync"
 	"time"
@@ -9,7 +10,7 @@ import (
 	"github.com/gdbu/errors"
 )
 
-func newBatcher[T Value](m *Mojura[T]) *batcher[T] {
+func newBatcher[T Value](m *Mojura[T]) (out *batcher[T]) {
 	var b batcher[T]
 	b.m = m
 	return &b
@@ -20,24 +21,31 @@ type batcher[T Value] struct {
 
 	m *Mojura[T]
 
-	timer *time.Timer
-	calls []call[T]
+	timer  *time.Timer
+	calls  []call[T]
+	closed bool
 }
 
 func (b *batcher[T]) performCalls(txn *Transaction[T], cs calls[T]) (failIndex int, err error) {
-	failIndex = -1
+	defer txn.cc.setContext(context.Background())
+
 	for i, c := range cs {
+		if c.ctx != nil {
+			if err = c.ctx.Err(); err != nil {
+				return i, err
+			}
+		}
+
 		// Update transaction context
-		txn.cc.update(c.ctx)
+		txn.cc.setContext(c.ctx)
 
 		// Pass call func to recoverCall
 		if err = recoverCall(txn, c.fn); err != nil {
-			failIndex = i
-			return
+			return i, err
 		}
 	}
 
-	return
+	return -1, nil
 }
 
 func (b *batcher[T]) clearTimer() {
@@ -52,6 +60,19 @@ func (b *batcher[T]) clearTimer() {
 	b.timer = nil
 }
 
+func (b *batcher[T]) detachCalls() (cs calls[T]) {
+	b.clearTimer()
+	if len(b.calls) == 0 {
+		return nil
+	}
+
+	cs = make(calls[T], len(b.calls))
+	copy(cs, b.calls)
+	clear(b.calls)
+	b.calls = b.calls[:0]
+	return cs
+}
+
 // run performs the transactions in the batch and communicates results
 // back to DB.Batch.
 func (b *batcher[T]) run(cs calls[T]) {
@@ -60,24 +81,28 @@ func (b *batcher[T]) run(cs calls[T]) {
 		return
 	}
 
-	var failIndex int
+	failIndex := -1
 	err := b.m.Transaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		failIndex, err = b.performCalls(txn, cs)
-		return
+		return err
 	})
 
-	if err == errors.ErrIsClosed {
+	if stderrors.Is(err, errors.ErrIsClosed) {
 		cs.notifyAll(err)
 		return
 	}
 
 	// Check to see if we had no failures in our batch
 	if failIndex == -1 {
-		// We successfully batched our list of calls without error, notify all calls of nil error status
-		cs.notifyAll(nil)
+		// Notify all calls of transaction completion
+		cs.notifyAll(err)
 		return
 	}
 
+	b.handleError(cs, failIndex, err)
+}
+
+func (b *batcher[T]) handleError(cs calls[T], failIndex int, err error) {
 	// Create group for successful calls
 	successful := cs[:failIndex]
 
@@ -102,39 +127,34 @@ func (b *batcher[T]) retry(cs calls[T], err error) {
 		return
 	}
 
-	groupErr := fmt.Errorf("error occurred within batch, but not within this request: %v", err)
+	groupErr := fmt.Errorf("error occurred within batch, but not within this request: %w", err)
 	// Notify group
 	cs.notifyAll(groupErr)
 }
 
-func (b *batcher[T]) flush() {
-	// Clear the timer
-	b.clearTimer()
-
-	// Run the batcher
-	b.run(b.calls)
-
-	// Reset calls buffer
-	b.calls = b.calls[:0]
-}
-
 func (b *batcher[T]) Append(ctx context.Context, fn TransactionFn[T]) (errC chan error) {
 	b.mux.Lock()
-	defer b.mux.Unlock()
+	if b.closed {
+		b.mux.Unlock()
+		errC = make(chan error, 1)
+		errC <- errors.ErrIsClosed
+		close(errC)
+		return errC
+	}
 
-	var c call[T]
-	c.fn = fn
-	c.ctx = ctx
-	c.errC = make(chan error, 1)
+	c := makeCall(ctx, fn)
+	errC = c.errC
 
-	// Append calls to calls buffer
+	// Append call to calls buffer
 	b.calls = append(b.calls, c)
 
 	// If length of calls equals or exceeds MaxBatchCalls, run the current calls
 	if len(b.calls) >= b.m.opts.MaxBatchCalls {
-		// Since we've matched or exceeded our MaxBatchCalls, manually flush the calls buffer and return
-		b.flush()
-		return
+		// Since we've matched or exceeded our MaxBatchCalls, detach and run the calls buffer
+		cs := b.detachCalls()
+		b.mux.Unlock()
+		b.run(cs)
+		return errC
 	}
 
 	if b.timer == nil {
@@ -142,14 +162,27 @@ func (b *batcher[T]) Append(ctx context.Context, fn TransactionFn[T]) (errC chan
 		b.timer = time.AfterFunc(b.m.opts.MaxBatchDuration, b.Run)
 	}
 
-	return c.errC
+	b.mux.Unlock()
+	return errC
 }
 
 // Run triggers the current set of calls to be ran
 func (b *batcher[T]) Run() {
 	b.mux.Lock()
-	defer b.mux.Unlock()
+	cs := b.detachCalls()
+	b.mux.Unlock()
 
-	// Flush the calls buffer
-	b.flush()
+	if len(cs) > 0 {
+		b.run(cs)
+	}
+}
+
+// Close closes the batcher and notifies all pending calls with ErrIsClosed.
+func (b *batcher[T]) Close() {
+	b.mux.Lock()
+	b.closed = true
+	cs := b.detachCalls()
+	b.mux.Unlock()
+
+	cs.notifyAll(errors.ErrIsClosed)
 }

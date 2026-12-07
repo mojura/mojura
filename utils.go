@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/mojura/backend"
-	"github.com/mojura/kiroku"
 )
 
 var nopBW = &nopBlockWriter{}
@@ -17,7 +16,7 @@ var nopBW = &nopBlockWriter{}
 func recoverCall[T Value](txn *Transaction[T], fn TransactionFn[T]) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("panic caught: %v", err)
+			err = fmt.Errorf("panic caught: %v", p)
 		}
 	}()
 
@@ -25,13 +24,16 @@ func recoverCall[T Value](txn *Transaction[T], fn TransactionFn[T]) (err error) 
 }
 
 func isDone(ctx context.Context) (done bool) {
-	select {
-	case <-ctx.Done():
-		done = true
-	default:
+	if ctx == nil {
+		return false
 	}
 
-	return
+	select {
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 func stripLeadingZeros(bs []byte) (out []byte) {
@@ -39,24 +41,22 @@ func stripLeadingZeros(bs []byte) (out []byte) {
 		if b != '0' {
 			return bs[i:]
 		}
-
 	}
 
-	return
+	return nil
 }
 
 func parseIDAsIndex(id []byte) (index uint64, err error) {
 	var stripped []byte
 	if stripped = stripLeadingZeros(id); len(stripped) == 0 {
-		return
+		return 0, nil
 	}
 
 	if index, err = strconv.ParseUint(string(stripped), 10, 64); err != nil {
-		err = fmt.Errorf("error parsing ID \"%s\": %v", string(id), err)
-		return
+		return 0, fmt.Errorf("error parsing ID \"%s\": %w", string(id), err)
 	}
 
-	return
+	return index, nil
 }
 
 func getFirstID(c IDCursor, lastID string, reverse bool) (entryID string, err error) {
@@ -66,13 +66,13 @@ func getFirstID(c IDCursor, lastID string, reverse bool) (entryID string, err er
 	switch {
 	case isSeeking && !reverse:
 		if _, err = c.Seek(lastID); err != nil {
-			return
+			return "", err
 		}
 
 		return c.Next()
 	case isSeeking && reverse:
 		if _, err = c.SeekReverse(lastID); err != nil {
-			return
+			return "", err
 		}
 
 		return c.Prev()
@@ -80,24 +80,22 @@ func getFirstID(c IDCursor, lastID string, reverse bool) (entryID string, err er
 	// Seek to does not exist
 	case !reverse:
 		return c.First()
-	case reverse:
+	default:
 		return c.Last()
 	}
-
-	return
 }
 
 func getFirst[T Value](c Cursor[T], lastID string, reverse bool) (v T, err error) {
 	switch {
 	case len(lastID) > 0 && !reverse:
 		if _, err = c.Seek(lastID); err != nil {
-			return
+			return v, err
 		}
 
 		return c.Next()
 	case len(lastID) > 0 && reverse:
 		if _, err = c.SeekReverse(lastID); err != nil {
-			return
+			return v, err
 		}
 
 		return c.Prev()
@@ -105,16 +103,14 @@ func getFirst[T Value](c Cursor[T], lastID string, reverse bool) (v T, err error
 	// Seek to does not exist
 	case !reverse:
 		return c.First()
-	case reverse:
+	default:
 		return c.Last()
 	}
-
-	return
 }
 
 func splitSeekID(seekID []byte) (relationshipID, entryID []byte) {
 	if len(seekID) == 0 {
-		return
+		return nil, nil
 	}
 
 	spl := bytes.SplitN(seekID, []byte("::"), 2)
@@ -127,7 +123,7 @@ func splitSeekID(seekID []byte) (relationshipID, entryID []byte) {
 		entryID = spl[1]
 	}
 
-	return
+	return relationshipID, entryID
 }
 
 func joinSeekID(relationshipID, entryID string) (seekID string) {
@@ -145,11 +141,7 @@ func getRelationshipsAsBytes(relationships []string) (out [][]byte) {
 		out = append(out, rbs)
 	}
 
-	return
-}
-
-func (n *nopBlockWriter) Meta() (m kiroku.Meta) {
-	return
+	return out
 }
 
 func closeSema(c chan struct{}) {
@@ -165,11 +157,12 @@ type UpdateFn[T Value] func(T) error
 
 type editFn[T Value] func(T) (T, error)
 
-func setEssetialValues[T Value](entryID []byte, t T) {
+func setEssentialValues[T Value](entryID []byte, t T) {
+	now := time.Now().Unix()
 	t.SetID(string(entryID))
-	t.SetUpdatedAt(time.Now().Unix())
+	t.SetUpdatedAt(now)
 
 	if t.GetCreatedAt() == 0 {
-		t.SetCreatedAt(time.Now().Unix())
+		t.SetCreatedAt(now)
 	}
 }
