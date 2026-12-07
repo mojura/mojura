@@ -64,9 +64,9 @@ func (r *Reader) ForEach(fn func(Action) error) (err error) {
 		return decodeErr
 	}
 
-	if errors.Is(err, io.EOF) {
+	if err == nil || errors.Is(err, io.EOF) {
 		return nil
 	}
 
-	return err
+	return fmt.Errorf("error reading actions: %w", err)
 }
