@@ -1,430 +1,849 @@
 # Go Style Guide
 
-This guide defines the coding standards for Mojura. Build small, simple units with
-one clear responsibility. Favor explicit control flow and predictable structure so
-the next person can review and maintain the code confidently.
+This document defines the coding standards for this repository.
 
-Read [AGENTS.md](AGENTS.md) for the agent workflow and
-[docs/development.md](docs/development.md) for architecture and verification.
-This file defines style; executable code defines current runtime behavior.
+The goal is clarity, consistency, and long-term maintainability.
 
-## Unit Philosophy: Small and Simple
+We optimize for:
 
-**Keep each unit as small and simple as its responsibility allows.** A unit can be
-a function, type, file, or package. Its purpose, inputs, outputs, dependencies, and
-side effects should be easy to understand on their own. This is a core design
-principle for production code, tests, and examples.
+- Explicitness over cleverness.
+- Small, focused functions.
+- Predictable structure.
+- Easy code review.
 
-* Give each function one job. A function either performs a focused operation or
-  coordinates a short sequence of named operations. Keep those levels separate.
-* Give each type a cohesive set of state and behavior. Split responsibilities when
-  unrelated concerns accumulate; introduce a type only when there is state or an
-  invariant for it to own.
-* Pass only the values and dependencies a unit needs. Keep data flow explicit,
-  minimize mutable state, and return results and errors directly.
-* Extract meaningful steps when a function mixes setup, business operations,
-  persistence, or presentation. Keep resource acquisition and cleanup together in
-  the smallest scope that owns their lifetime.
-* Prefer ordinary functions, concrete types, and straightforward control flow.
-  Introduce interfaces, generic helpers, and other abstractions when they solve a
-  present problem. A little repetition is acceptable when sharing code would make
-  it harder to follow.
-* Keep related units easy to find. Each helper should name a complete operation and
-  reduce what its caller must understand. Avoid chains of trivial forwarding
-  functions or extra files that add navigation without clarifying responsibility.
+## Core Principles
 
-Judge simplicity by the number of responsibilities, branches, dependencies, and
-pieces of state a reader must track. Shortening names, compressing statements, or
-moving arbitrary lines into helpers does not make a unit simpler. Apply these
-principles within the adoption scope below; keep unrelated refactors separate.
+- Write code that is obvious to the next engineer.
+- Keep functions small and single-purpose.
+- Prefer explicit declarations over inference.
+- Avoid magic and hidden control flow.
+- Reuse existing functionality rather than duplicating logic.
+- Compose small functions into focused types, and focused types into small libraries.
+- Structure the repository so it is easy to navigate.
+- Let types and surrounding context convey meaning instead of repeating it in names.
 
-## Scope and adoption
-
-Apply this guide to new code and functions being substantially changed. A comment
-edit or a one-line bug fix does not require restyling an entire function or file.
-Keep broader style migrations in separate, intentional changes.
-
-Existing code is not uniformly compliant, particularly around naked returns and
-error wrapping. Its presence is not an exception for new code. Preserve public
-APIs, error contracts, and behavior when improving style: changing error identity,
-cleanup, or initialization order is a behavior change that needs its own review.
-
-Rules stated as **must**, **do not**, or **never** are requirements within this
-scope. **Prefer** identifies a default to apply with judgment. The narrow exceptions
-below are part of the guide; they do not require a separate approval step.
+Throughout this guide, **must**, **always**, and **never** indicate requirements. **Prefer** indicates the default approach, with exceptions when justified by clarity or correctness.
 
 ## Project Structure
 
+### Package Organization
+
+Organize repositories as a composition of small, purpose-built packages. Each package should behave like a small library with a clearly defined responsibility.
+
+- Keep the root package focused on the primary public API and high-level orchestration.
+- Extract distinct responsibilities into dedicated packages rather than continually expanding the root package.
+- Design package boundaries proactively, not only when a package becomes excessively large.
+- Keep package APIs small, intentional, and understandable in isolation.
+- Minimize coupling and avoid circular dependencies.
+- Encapsulate implementation details within the package responsible for them.
+- Do not create a package for every type. Group types that share a cohesive responsibility.
+
+Package boundaries should be driven by responsibility, not file count or lines of code. Do not place a type in the root package simply because the root package uses it.
+
+**Preferred illustrative layout:**
+
+```text
+store/
+    store.go
+    transaction.go
+    store_test.go
+    disk/
+        disk.go
+        disk_test.go
+        utils.go
+    cache/
+        cache.go
+        cache_test.go
+    tree/
+        node.go
+        cell.go
+        node_test.go
+        utils.go
+```
+
+The root package composes the smaller libraries. The smaller libraries should not depend on the root package.
+
+#### Package Naming
+
+- Use short, descriptive, lowercase names that communicate responsibility.
+- Avoid stutter between package names and exported symbols: prefer `cache.Cache` over `cache.PageCache` when the package already conveys the relevant meaning.
+- Avoid generic packages such as `common`, `shared`, `helpers`, or `utils` that collect unrelated functionality.
+- Standalone helpers belong in the responsible package's `utils.go`, not a catch-all package.
+
+#### Package Independence
+
+- Design packages to operate and be tested independently whenever practical.
+- Accept dependencies through constructors or narrowly scoped interfaces where appropriate.
+- Avoid unnecessary knowledge of parent or sibling packages.
+- Avoid global mutable state.
+- Keep package-specific tests alongside their implementations.
+
+Use `internal/` when a package is intentionally restricted to its permitted import tree. Use regular subpackages when independent consumption is intended. Separate packages do not require separate Go modules.
+
+All file, constructor, method, utility, and test organization rules in this guide apply independently within each package.
+
 ### File Per Type
 
-Each primary production type gets its own file, with its constructors and all its
-production methods. Small supporting types may stay with the primary type when
-they exist only to support it.
+Each primary type must have its own file. All methods belonging to a type must live in the same file as its definition, including private helper methods.
 
-Tests belong in corresponding `_test.go` files. Generated code and platform/build
-constraints may require separate files; use those mechanisms when needed, rather
-than splitting methods just to shorten a file. Match nearby file naming instead
-of renaming unrelated files.
+Place constructors directly above the type definition and methods below it.
 
-### Package Responsibilities
+**Preferred:**
 
-Keep database behavior in the root `mojura` package, filter descriptions in
-`filters`, and binary history actions in `action`. Executable examples belong under
-`examples`; see [examples/basic](examples/basic). Preserve dependency direction:
-`mojura` imports `filters` and `action`, so those packages must not import `mojura`.
+```text
+client/
+    client.go
+    request.go
+    response.go
+    utils.go
+    client_test.go
+```
 
-Keep application value types and domain rules in the consuming application or its
-library. Define their relationship mappings beside the value type. Mojura provides
-storage and indexes; it does not own application authorization, HTTP handlers, or
-foreign-key validation. No package-level registration or plugin lifecycle exists.
+**Avoid:**
 
-### Constructor Placement
+```text
+client/
+    client.go
+    client_helpers.go
+    client_methods.go
+    request.go
+    request_utils.go
+    response.go
+    helpers.go
+```
 
-Place constructors directly above the type they construct, followed by its methods.
-Methods such as `New` on an existing database, `Reindex`, and `Close` are not
-constructors of the receiver type.
+If a type grows too large, consider extracting a new type rather than scattering its methods across multiple files.
 
-This keeps entry points predictable and related behavior together.
+This keeps related behavior together, makes navigation predictable, and makes refactoring safer.
 
-For constructors returning pointers, prefer a local value declared with `var`,
-explicit field assignments, and returning its address. Name the pointer result `out`.
+### Utility Functions
 
-For example, in `counter.go`:
+Standalone helper functions must reside in `utils.go` within their respective package.
+
+- Keep helper functions unexported unless they are intentionally part of the public API.
+- Methods must remain in the same file as their type, even when they serve as helpers.
+- Do not create alternate helper files such as `helpers.go`, `common.go`, or `<type>_utils.go`.
+- Do not create a separate utility package solely to house helper functions.
+
+**Preferred:**
 
 ```go
-// counter.go
+// utils.go
 
-// NewCounter constructs a Counter starting at initial.
-func NewCounter(initial int) (out *Counter) {
-	var c Counter
-	c.value = initial
-	return &c
-}
-
-// Counter tracks a count. It is not safe for concurrent use.
-type Counter struct {
-	value int
-}
-
-// Increment increases the count by one.
-func (c *Counter) Increment() {
-	c.value++
+func normalizeKey(key string) (out string) {
+    return strings.ToLower(strings.TrimSpace(key))
 }
 ```
 
-Do not create `service_helpers.go` or `service_utils.go` to scatter methods of the
-same type. When responsibilities grow, extract a cohesive type instead.
+The distinction is simple: methods belong with their types; standalone helper functions belong in `utils.go`.
+
+### Constructors
+
+#### Naming
+
+Constructor names must communicate whether they return a value or a pointer.
+
+- `Make<Type>` constructs and returns a non-pointer value.
+- `New<Type>` constructs and returns a pointer.
+- Unexported constructors follow the same convention using `make<Type>` and `new<Type>`.
+- Constructors must use named return values.
+- Constructors must return their results explicitly.
+
+#### Placement
+
+Place constructors directly above the type they construct. When both constructors exist, place `New` before `Make`.
+
+#### Initialization and Reuse
+
+Prefer assigning fields directly on the named return variable when constructing a non-pointer value.
+
+When both pointer and value constructors exist, the pointer constructor should delegate initialization to the value constructor. Do not duplicate initialization logic.
+
+Only use this pattern when the initialized type is safe to copy. Types containing used mutexes, identity-sensitive state, or other non-copyable resources must be initialized in their final storage. Correctness takes precedence over constructor reuse.
+
+Constructors should orchestrate construction, not implement every supporting operation inline. Extract distinct responsibilities such as choosing options, initialization, recovery, and cleanup into focused functions.
+
+Use short, clear names for named return values and local variables when their types already convey their meaning.
+
+**Preferred:**
+
+```go
+// NewFoo constructs a pointer to a Foo.
+func NewFoo(bar, baz int) (out *Foo) {
+    f := MakeFoo(bar, baz)
+    return &f
+}
+
+// MakeFoo constructs a Foo.
+func MakeFoo(bar, baz int) (f Foo) {
+    f.Bar = bar
+    f.Baz = baz
+    return f
+}
+
+// Foo represents an example type.
+type Foo struct {
+    Bar int
+    Baz int
+}
+```
+
+**Avoid:**
+
+```go
+func NewFoo(bar, baz int) (out *Foo) {
+    return &Foo{
+        Bar: bar,
+        Baz: baz,
+    }
+}
+
+func MakeFoo(bar, baz int) (f Foo) {
+    return Foo{
+        Bar: bar,
+        Baz: baz,
+    }
+}
+```
+
+The discouraged example duplicates initialization logic and repeats the type when a named return value is already available.
+
+Do not use `New` for a value-returning constructor or `Make` for a pointer-returning constructor.
+
+Do not introduce a second constructor solely to satisfy the naming convention; the convention describes how constructors should be named when needed.
 
 ## Formatting
 
-* Run `gofmt` on changed Go files and use its formatting in documentation examples.
-* Group standard-library imports separately from third-party imports.
-* Use blank lines to separate logical steps, not every statement.
-* Always insert one blank line after a complete `if`, `for`, or `switch` statement
-  before the next statement in the same block. This includes `for range` loops,
-  type switches, and control-flow blocks that end with an early return.
-* Treat an `if` / `else if` / `else` chain as one statement: keep `} else {` together
-  and put the blank line after the complete chain. No trailing blank line is needed
-  when only the enclosing block's closing brace follows.
+- Always run `gofmt`.
+- Follow standard Go formatting conventions.
+- Keep vertical noise low.
+- Use whitespace to separate logical units of work rather than individual statements.
+- Avoid unnecessary blank lines.
 
-Add this spacing explicitly; `gofmt` does not insert the required blank lines.
+### Blank Lines After Variable Blocks
 
-## Naming
+Always include a blank line after a multiline `var` block when another statement follows it in the same scope.
 
-* Use descriptive, intention-revealing names.
-* Avoid unnecessary abbreviations.
-* Use verbs for functions (Build, Parse, Fetch).
-* Use nouns for types (Parser, Client, Store).
-* Use familiar short names such as `i`, `err`, `ctx`, and `ok` in narrow scopes.
-* Preserve Go initialisms, such as `EntryID`, `JSONEncoder`, and `ID`.
-* Do not rename public symbols solely to improve style or remove stutter.
-
-Avoid stutter:
-
-* Preferred: `type Client struct{}`
-* Avoid: `type MyProjectClient struct{}`
-
-## Variable Declarations
-
-### Prefer var over := (with narrow exceptions)
-
-Prefer `var` for zero values, explicit types, and related values reused across
-branches. For example, this declaration fragment:
+**Preferred:**
 
 ```go
 var (
-	count int
-	ids   []string
-	err   error
+    smallest int
+    largest  int
+)
+
+smallest = in[0]
+largest = in[0]
+```
+
+**Avoid:**
+
+```go
+var (
+    smallest int
+    largest  int
+)
+smallest = in[0]
+largest = in[0]
+```
+
+### Blank Lines After Loops
+
+Always include a blank line after a `for` loop when another statement follows it in the same scope. This applies to range loops, conditional loops, traditional `for` loops, and infinite loops.
+
+**Preferred:**
+
+```go
+for _, v := range in {
+    ttl += v
+}
+
+return ttl
+```
+
+**Avoid:**
+
+```go
+for _, v := range in {
+    ttl += v
+}
+return ttl
+```
+
+## Naming
+
+- Use descriptive, intention-revealing names.
+- Avoid unnecessary abbreviations.
+- Use verbs for functions and methods, such as `Build`, `Parse`, and `Fetch`.
+- Use nouns for types, such as `Parser`, `Client`, and `Store`.
+- Avoid stutter: prefer `client.Client` over `client.ClientClient`.
+
+### Let Types Convey Meaning
+
+Prefer short variable names when the type and surrounding context already convey their meaning. Avoid repeating information that is readily apparent from the type declaration.
+
+**Preferred:**
+
+```go
+var (
+    f   Foo
+    c   Client
+    s   Store
+    err error
 )
 ```
 
-Group related declarations near their first use; do not hoist every local to the
-beginning of a function.
+**Avoid:**
 
-Use `:=` only when it meaningfully improves clarity in tight scopes and the
-declaration is simple. Loop variables and scoped lookups fit this exception too.
+```go
+var (
+    fooValue       Foo
+    clientInstance Client
+    storeObject    Store
+    operationError error
+)
+```
+
+Use longer or more descriptive names when distinguishing multiple values of the same type or when a variable represents a specific responsibility.
+
+```go
+var (
+    src Buffer
+    dst Buffer
+)
+```
+
+Prefer semantic clarity over either verbosity or brevity for its own sake. Apply this principle to local variables, receivers, and named return values.
+
+## Variable Declarations
+
+### Prefer `var` Over `:=`
+
+Prefer explicit variable declarations. Use `var` by default, with narrow exceptions for simple local declarations.
+
+Explicit declarations clarify scope and type, reduce accidental shadowing, and encourage intentional initialization.
+
+**Preferred:**
+
+```go
+var (
+    count int
+    user  User
+    ids   []string
+    err   error
+)
+```
+
+### Use `:=` for Simple Local Declarations
 
 `:=` is acceptable when all of the following are true:
 
-* The declaration is local and close to first use.
-* The right-hand side is short and obvious.
-* The variable has no ambiguity in meaning or type.
-* The statement does not risk shadowing an existing variable.
+- The declaration is local and close to its first use.
+- The right-hand side is short and obvious.
+- The variable has no ambiguity in meaning or type.
+- The statement does not risk shadowing an existing variable.
 
-Simple declaration fragments:
+**Acceptable:**
 
 ```go
+b := newMemory()
 done := make(chan struct{}, 1)
 timeout := 5 * time.Second
 ```
 
-When a value needs to survive a branch, declare it outside and assign with `=`.
-For example, inside a function returning `([]byte, error)`:
-
-```go
-var (
-	data []byte
-	err  error
-)
-
-if data, err = os.ReadFile(filename); err != nil {
-	return nil, fmt.Errorf("read configuration %q: %w", filename, err)
-}
-
-return data, nil
-```
-
-Scoped lookup fragment:
+Short declarations are also appropriate in scoped control-flow constructs, such as map lookups and range loops:
 
 ```go
 if v, ok := m[key]; ok {
-	return v, nil
+    return v, nil
 }
 ```
+
+```go
+for _, v := range in {
+    ttl += v
+}
+```
+
+### Use `var` for Shared, Reused, or Stateful Values
+
+Use `var` when a variable is reused across branches, requires zero-value initialization, or benefits from explicit grouping.
+
+**Preferred:**
+
+```go
+var (
+    b   backend
+    err error
+)
+
+if b, err = newFile(filepath); err != nil {
+    return nil, err
+}
+```
+
+### Combine Assignment and Error Checking
+
+When assigning a result and an error to existing variables or fields, prefer assignment in the `if` initializer followed immediately by the error check. Declare any needed variables beforehand using `var`.
+
+**Preferred:**
+
+```go
+var d disk
+if d, err = makeDisk(path, create); err != nil {
+    return nil, err
+}
+
+return &d, nil
+```
+
+Assign results directly to their intended destination when it is safe to do so. Avoid intermediate variables that exist only to transfer a result to another variable or field.
+
+**Preferred:**
+
+```go
+if d.file, err = os.OpenFile(path, flags, 0o600); err != nil {
+    return d, fmt.Errorf("open index %q: %w", path, err)
+}
+```
+
+**Avoid:**
+
+```go
+f, err := os.OpenFile(path, flags, 0o600)
+if err != nil {
+    return d, fmt.Errorf("open index %q: %w", path, err)
+}
+
+d.file = f
+```
+
+Use a temporary value when an operation must succeed before an existing field or state can safely be replaced.
 
 ### Avoid Shadowing
 
-Do not shadow an existing local, parameter, receiver, or named result. An inner
-`:=` can introduce a new variable even if the name already exists in an outer scope.
+Do not redeclare existing variables in nested scopes. Use assignment to an existing variable instead.
 
-Avoid:
+**Avoid:**
 
 ```go
-// Incorrect: the inner err hides the result, so the caller receives nil.
-func update() (err error) {
-	if err := save(); err != nil {
-		log.Print(err)
-	}
+var err error
 
-	return err
+if cond {
+    err := doThing()
+    if err != nil {
+        return err
+    }
 }
+
+return err
 ```
 
-Assign to the existing result and handle the error immediately:
+**Preferred:**
 
 ```go
-func update() (err error) {
-	if err = save(); err != nil {
-		return fmt.Errorf("save update: %w", err)
-	}
+var err error
 
-	return nil
+if cond {
+    if err = doThing(); err != nil {
+        return err
+    }
 }
+
+return err
 ```
 
 ## Named Returns
 
-### Named Returns Are Encouraged
+### Prefer Named Return Values
 
-Prefer named results when their names explain non-obvious outputs or distinguish
-multiple values. They are encouraged for public APIs, but are not mandatory when
-names add no information. Name all results in a signature or leave all unnamed.
+Named return values improve readability and self-documentation and provide an existing variable for constructing results.
+
+Use them especially for:
+
+- Constructors (required).
+- Multiple return values.
+- Public APIs.
+- Non-obvious outputs.
+
+**Preferred:**
+
+```go
+func Parse(input string) (out Result, err error) {
+    // Parsing logic.
+    return out, err
+}
+```
+
+Prefer short return names when the type or function signature already conveys their meaning. Use descriptive names when they distinguish outputs or clarify semantics.
 
 ### No Naked Returns
 
-Never use a naked return in a function that returns values, including in early
-exits. Explicit values make control flow easier to review and refactor. Bare
-`return` is acceptable in any function or closure with no results.
+Never use naked returns in functions with named return values. Always explicitly return the intended values, even when they have already been assigned.
 
-Avoid:
+Bare `return` is acceptable in functions that return no values, including test callbacks.
+
+**Avoid:**
 
 ```go
-// Incorrect: the returned values are implicit.
-func parseCount(input string) (count int, err error) {
-	count, err = strconv.Atoi(input)
-	return
+func Parse(input string) (out Result, err error) {
+    if input == "" {
+        err = errors.New("empty")
+        return
+    }
+
+    return
 }
 ```
 
-Prefer:
+**Preferred:**
 
 ```go
-func parseCount(input string) (count int, err error) {
-	if count, err = strconv.Atoi(input); err != nil {
-		return 0, fmt.Errorf("parse count %q: %w", input, err)
-	}
+func Parse(input string) (out Result, err error) {
+    if input == "" {
+        return out, errors.New("empty")
+    }
 
-	return count, nil
+    return out, err
 }
 ```
 
-Named results can be changed by deferred functions even after an explicit return.
-Use that behavior deliberately for cleanup, keep it visible, and never shadow the
-result being updated.
+Explicit returns make control flow easier to review and safer to refactor.
 
 ## Function Design
 
-Apply the [unit philosophy](#unit-philosophy-small-and-simple) to every new or
-substantially changed function. Keep functions short enough to understand at a
-glance, with a name that describes their entire job. Extract a step when it has its
-own purpose, inputs, or error handling. There is no fixed line-count target.
+### Keep Functions Small
 
-Keep coordinating functions focused on call order and error propagation. Put each
-operation's details and error context in the function that performs it. Keep
-ownership and cleanup visible when splitting a function.
+- Functions should fit comfortably on one screen as a guideline, not a rigid line limit.
+- Each function should do one thing.
+- If a function has multiple responsibilities, extract focused helpers.
+- Decompose based on responsibility rather than line count. Even a short function may benefit from decomposition.
+- Prefer composing clearly named operations over embedding detailed implementation logic in orchestration functions.
 
-The [basic example](examples/basic/main.go) demonstrates this structure: `run` owns
-the temporary directory, `runDatabase` owns the database lifetime, and `runCRUD`
-orders small functions for creating, reading, filtering, changing, iterating, and
-deleting a record. Each operation can be understood independently.
+### Prefer Composition Over Large Methods
 
-Use early returns to reduce nesting. For example, this statement fragment:
+If a method grows too large, extract smaller private methods or extract a new type.
+
+Do not split a type's methods across multiple files. Extract a new type when a separate responsibility warrants one.
+
+Reuse existing functions instead of duplicating implementation logic. Extract shared logic when doing so improves clarity and maintainability.
+
+### Prefer Direct Returns
+
+When a function selects between complete, mutually exclusive results, return the selected value directly rather than initializing and conditionally mutating an intermediate variable.
+
+**Preferred:**
 
 ```go
-if err != nil {
-	return resp, err
+func getFlags(create bool) (flags int) {
+    switch create {
+    case true:
+        return os.O_RDWR | os.O_CREATE | os.O_EXCL
+
+    default:
+        return os.O_RDWR
+    }
 }
 ```
 
-## Value, Backend, and History Responsibilities
+**Avoid:**
 
-Keep value types responsible for metadata accessors and stable relationship slots.
-Prefer embedding `Entry` by value, and preserve the `Value` contract, including its
-legacy method, when changing types. Return fresh relationship slices when mutation
-could otherwise change the index snapshot captured before `Update`.
+```go
+func getFlags(create bool) (flags int) {
+    flags = os.O_RDWR
+    if create {
+        flags |= os.O_CREATE | os.O_EXCL
+    }
 
-Keep transaction storage changes, index changes, next-ID metadata, and history
-recording coordinated. Backend and Kiroku commits are separate; do not introduce
-stronger atomicity or shutdown claims than the implementation supports. A custom
-backend must meet the nested-bucket and ordered-cursor contract in the pinned
-`github.com/mojura/backend` dependency.
+    return flags
+}
+```
 
-Keep request handling and application domain rules outside Mojura. Use ordinary Go
-values and returned errors at those boundaries. See [usage](docs/usage.md) and
-[configuration](docs/configuration.md) for the implemented responsibilities.
+Incremental mutation remains appropriate when a value genuinely needs to be accumulated or composed from independent conditions.
+
+## Control Flow
+
+### Use Early Returns
+
+Reduce nesting and keep control flow flat. Handle guard conditions before the primary logic.
+
+```go
+if err != nil {
+    return out, err
+}
+```
+
+### Prefer Switch Statements for Mutually Exclusive Branches
+
+Prefer `switch` statements over `if`/`else` and `if`/`else if`/`else` chains when selecting mutually exclusive alternatives or when only the first matching condition should execute. This includes simple boolean branching.
+
+Use an expression switch when branching on one value and an expressionless switch when evaluating different conditions.
+
+**Preferred — boolean branching:**
+
+```go
+func construct(d *disk, create bool) (err error) {
+    switch create {
+    case true:
+        return d.initialize()
+    default:
+        return d.recover()
+    }
+}
+```
+
+**Avoid:**
+
+```go
+if create {
+    return d.initialize()
+} else {
+    return d.recover()
+}
+```
+
+**Expressionless switch:**
+
+**Preferred:**
+
+```go
+switch {
+case v < 0:
+    return ErrNegative
+case v == 0:
+    return ErrZero
+default:
+    return nil
+}
+```
+
+**Avoid:**
+
+```go
+if v < 0 {
+    return ErrNegative
+} else if v == 0 {
+    return ErrZero
+} else {
+    return nil
+}
+```
+
+Single-condition guards, early returns, error checks, and conditional operations without an alternative branch should remain `if` statements.
+
+### Use Independent If Statements for Independent Conditions
+
+Use separate `if` statements when multiple conditions may be true and every matching condition must execute.
+
+Do not combine independent conditions into a `switch` merely to satisfy the switch preference. Correctness takes precedence over stylistic preferences.
+
+**Preferred:**
+
+```go
+func addAllWithRange(in []int) (ttl, delta int) {
+    var (
+        smallest int
+        largest  int
+    )
+
+    if len(in) == 0 {
+        return ttl, delta
+    }
+
+    smallest = in[0]
+    largest = in[0]
+
+    for _, v := range in {
+        if v < smallest {
+            smallest = v
+        }
+
+        if v > largest {
+            largest = v
+        }
+
+        ttl += v
+    }
+
+    delta = largest - smallest
+    return ttl, delta
+}
+```
+
+This example illustrates grouped variable declarations, blank lines after declaration blocks and loops, short variable names, named returns, independent conditions, and explicit returns.
 
 ## Error Handling
 
-* Handle errors before using the associated result.
-* For external operation errors (I/O, filesystem, network, system calls), add useful
-  operation context and preserve the cause with `%w` when returning the error.
-* Include a relevant identifier or path when appropriate. Avoid secrets and whole
-  payloads, and do not repeat identical context at every layer.
-* Return descriptive sentinel contract/state errors directly where the API expects
-  them. Use `errors.Is` or `errors.As` for wrapped errors in new code, rather than
-  comparing message text to identify a cause or type.
-* Preserve existing error contracts. Changing `%v` to `%w` exposes a cause to callers
-  and can change behavior; do not treat that as incidental formatting cleanup.
+- Handle errors immediately.
+- Do not silently discard errors.
+- External or operational errors must include meaningful context when returned.
+- Wrap errors from filesystem, network, I/O, and system operations using `fmt.Errorf` with `%w` to preserve the underlying error.
+- Errors from operations such as `os.Open`, `os.OpenFile`, `Read`, `Write`, and `Close` must be wrapped with context when returned.
+- Return descriptive sentinel contract or state errors directly.
 
-Contextual error fragment:
+### Operational Errors
+
+**Preferred:**
 
 ```go
 if err != nil {
-	return out, fmt.Errorf("load user %q: %w", id, err)
+    return out, fmt.Errorf("load user %q: %w", id, err)
 }
 ```
 
-Return errors from library code. Prefer logging once at the boundary that handles
-the failure; do not both log and return the same error without a specific reason.
-Reserve `log.Fatal` and `os.Exit` for executable entry points, since they bypass
-normal caller cleanup. Do not use panics for ordinary operational failures.
+Include the failed operation and relevant identifiers when useful. Avoid context that merely repeats the underlying error.
 
-Sentinel check fragment:
+**Avoid:**
 
 ```go
-if entryID == "" {
-	return ErrEmptyEntryID
+if err != nil {
+    return out, err
 }
 ```
 
-Use the actual sentinel promised by the API. Some Mojura error constants are legacy
-declarations that are not returned by current code.
+The discouraged example applies to external or operational errors that lack the required context, not to all error returns.
 
-### Resource Ownership
+### Sentinel and State Errors
 
-The code that acquires a resource owns cleanup unless it explicitly transfers
-ownership. Arrange cleanup after successful acquisition, including when later
-initialization fails. Check meaningful `Close`, flush, and final write errors.
-If both the operation and cleanup fail, preserve the original failure and handle
-the cleanup failure too. Explain an intentional ignored cleanup error briefly.
-
-For example, this function preserves write and close errors using the
-standard-library `errors` package:
+Return descriptive sentinel errors directly when they represent an established contract or state condition.
 
 ```go
-func writeState(filename string, data []byte) (err error) {
-	var file *os.File
-	if file, err = os.Create(filename); err != nil {
-		return fmt.Errorf("create state %q: %w", filename, err)
-	}
-
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("close state %q: %w", filename, closeErr))
-		}
-	}()
-
-	if _, err = file.Write(data); err != nil {
-		return fmt.Errorf("write state %q: %w", filename, err)
-	}
-
-	return nil
+if closed {
+    return ErrIsClosed
 }
 ```
 
-This demonstrates error handling, not atomic file replacement. If a file already
-imports `github.com/gdbu/errors`, distinguish it from the standard library with a
-clear alias when both are needed.
+### Cleanup and Recovery
+
+Keep error handling straightforward at the point of failure. Extract multi-step cleanup or recovery into a dedicated helper instead of embedding nested cleanup logic in constructors or other orchestration functions.
+
+- Preserve the original failure as well as any additional cleanup errors.
+- Use `errors.Join` when multiple errors must be returned together; nil errors do not need to be filtered manually.
+- Provide operation context for cleanup errors, just as for other operational errors.
+- Do not discard the primary error by overwriting it with a cleanup result.
+- Preserve resource ownership and the existing cleanup contract, including which files or resources may be removed.
+
+### Complete Constructor Composition Example
+
+The following example illustrates constructor delegation, direct assignment, immediate error handling, boolean switches, and focused standalone helpers. It assumes `disk` is safe to copy after initialization and that its existing `initialize`, `recover`, and `close` methods remain in `disk.go`. The `close` method is assumed to provide context for any underlying I/O errors.
+
+**disk.go** (constructor and type excerpt):
+
+```go
+func newDisk(path string, create bool) (out *disk, err error) {
+    var d disk
+    if d, err = makeDisk(path, create); err != nil {
+        return nil, err
+    }
+
+    return &d, nil
+}
+
+func makeDisk(path string, create bool) (d disk, err error) {
+    flags := getFlags(create)
+    if d.file, err = os.OpenFile(path, flags, 0o600); err != nil {
+        return d, fmt.Errorf("open index %q: %w", path, err)
+    }
+
+    if err = construct(&d, create); err != nil {
+        return d, errors.Join(err, teardown(&d, path, create))
+    }
+
+    return d, nil
+}
+
+type disk struct {
+    file *os.File
+}
+```
+
+**utils.go:**
+
+```go
+func construct(d *disk, create bool) (err error) {
+    switch create {
+    case true:
+        return d.initialize()
+    default:
+        return d.recover()
+    }
+}
+
+func teardown(d *disk, path string, create bool) (err error) {
+    if err = d.close(); !create {
+        return err
+    }
+
+    if removeErr := os.Remove(path); removeErr != nil {
+        return errors.Join(err, fmt.Errorf("remove uninitialized index %q: %w", path, removeErr))
+    }
+
+    return err
+}
+
+func getFlags(create bool) (flags int) {
+    switch create {
+    case true:
+        return os.O_RDWR | os.O_CREATE | os.O_EXCL
+
+    default:
+        return os.O_RDWR
+    }
+}
+```
+
+The creation error is retained by the caller, while `teardown` returns any cleanup errors. The removal path is reached only for a newly created file after successful exclusive open. These are illustrative excerpts, not a complete storage implementation.
 
 ## Interfaces
 
-* Prefer accepting small interfaces when they express a real dependency boundary.
-  Do not create an interface for every concrete type.
-* Prefer returning concrete types from constructors. Preserve required contracts
-  such as `backend.Initializer.New(string) (backend.Backend, error)`,
-  `Encoder`, and the generic `Value` constraint.
-* Keep interfaces small and behavior-focused.
-* Define interfaces near where they are used.
+- Accept interfaces where an abstraction is appropriate.
+- Return concrete types by default.
+- Keep interfaces small and behavior-focused.
+- Define interfaces near where they are used.
 
 ## Receivers
 
-* Use pointer receivers when mutating structs, when copying would be expensive,
-  or when a struct contains synchronization primitives.
-* Keep receiver choices consistent for a type and compatible with its interfaces.
-  Do not copy a value containing a mutex after it has been used.
-* Keep receiver names short (s, c, p).
-* Never use `this` or `self` as receiver names.
+- Use pointer receivers for large structs or when mutating state.
+- Keep receiver names short, such as `s`, `c`, or `p`.
+- Use consistent receiver names across methods of the same type.
+- Never use `this` as a receiver name.
 
 ## Comments
 
-* All exported types, functions, methods, constants, and variables must have Go doc
-  comments. Document public fields and interface methods when their contract needs
-  explanation.
-* Go doc comments must begin with the name of the exported symbol.
-* API comments describe behavior and contracts: defaults, errors, side effects,
-  ownership, and concurrency guarantees where relevant. Implementation comments
-  explain non-obvious decisions and constraints.
-* Keep comments concise and avoid restating obvious code, but do not omit necessary
-  behavior to meet a line limit.
-* Comment private helpers when the comment adds information or aids navigation.
-* Keep documentation examples consistent with the guide. Label incorrect examples
-  and code fragments explicitly. Do not promise that an unimplemented feature works.
+- All exported types, functions, methods, and interfaces must have GoDoc comments.
+- GoDoc comments must begin with the name of the exported symbol.
+- Explain why rather than restating what the code does. For public APIs, describe their purpose and relevant behavior.
+- Keep comments concise. Err on the side of brevity.
+- Avoid restating obvious code.
+- Private functions may be commented consistently for navigation and readability.
+- Private-function comments must remain concise and non-redundant.
+- Comments should rarely exceed a few short lines unless documenting complex behavior.
 
-The `Counter` example above documents behavior and keeps the constructor above the
-type. Update the relevant guide when that behavior changes.
+**Preferred:**
 
-Avoid this redundant comment fragment:
+```go
+// MakeService constructs a Service with the provided Store.
+func MakeService(store Store) (s Service) {
+    s.store = store
+    return s
+}
+
+// Service coordinates request handling and persistence.
+type Service struct {
+    store Store
+}
+
+// Handle processes the incoming request and persists its result.
+func (s *Service) Handle(req Request) (err error) {
+    return s.store.Save(req)
+}
+```
+
+**Avoid:**
+
+```go
+// Handle handles the request.
+```
 
 ```go
 // i increments by 1.
@@ -433,54 +852,91 @@ i++
 
 ## Tests
 
-* Use the standard `testing` package. Prefer table-driven tests for related cases;
-  a single focused test does not need a table.
-* Keep setup explicit.
-* Avoid clever test abstractions.
-* Use descriptive case names and `t.Run` where separate case output helps.
-* Use `t.Helper`, `t.TempDir`, and `t.Cleanup` where appropriate for diagnostics,
-  temporary files, and test-owned resources.
-* Assert observable behavior and relevant error cases. Add focused regression
-  coverage for bug fixes, not tests that merely mirror trivial declarations.
-* Do not use `t.Parallel` for existing tests that share `./test_data`, or run separate
-  test processes concurrently in the same checkout. Use separate temporary data
-  directories and database instances for new tests. See
-  [docs/development.md](docs/development.md) for isolation guidance.
+- Prefer table-driven tests.
+- Keep setup explicit.
+- Avoid clever test abstractions.
+- Cover behavior, including relevant edge cases.
+- Apply the same naming, formatting, variable declaration, and control-flow conventions to test code.
 
-For related cases, follow the table-driven tests in
-[encryptedJSONEncoder_test.go](encryptedJSONEncoder_test.go) and the cursor test
-files, while applying this guide to newly written code. Existing tests do not all
-meet these conventions; do not copy shared-directory setup into new tests when
-`t.TempDir` can isolate the data.
+**Preferred:**
 
-## Pull Request Descriptions
+```go
+func Test_addAllWithRange(t *testing.T) {
+    type testcase struct {
+        name  string
+        in    []int
+        ttl   int
+        delta int
+    }
 
-Use [PULL_REQUEST_TEMPLATE.md](PULL_REQUEST_TEMPLATE.md) for every
-pull request description. Preserve its Summary, Changes, and Testing sections and
-replace the placeholders with details relevant to the change. In Testing, report
-the checks actually run and any limitations.
+    var tests = []testcase{
+        {
+            name:  "empty",
+            in:    nil,
+            ttl:   0,
+            delta: 0,
+        },
+        {
+            name:  "positive values",
+            in:    []int{2, 4, 6},
+            ttl:   12,
+            delta: 4,
+        },
+        {
+            name:  "negative values",
+            in:    []int{-6, -4, -2},
+            ttl:   -12,
+            delta: 4,
+        },
+        {
+            name:  "mixed values",
+            in:    []int{-2, 0, 3},
+            ttl:   1,
+            delta: 5,
+        },
+    }
+
+    for _, tt := range tests {
+        t.Run(tt.name, func(t *testing.T) {
+            ttl, delta := addAllWithRange(tt.in)
+            if ttl != tt.ttl || delta != tt.delta {
+                t.Errorf("got (%d, %d), want (%d, %d)", ttl, delta, tt.ttl, tt.delta)
+            }
+        })
+    }
+}
+```
+
+For methods, follow the existing test naming pattern `Test_<Type>_<Method>`, such as `Test_Buffer_Write`.
 
 ## PR Checklist
 
-Apply this checklist to the scope of the change:
+Before opening a PR:
 
-* [ ] Pull request description follows [PULL_REQUEST_TEMPLATE.md](PULL_REQUEST_TEMPLATE.md)
-* [ ] `gofmt` applied
-* [ ] Completed `if`, `for`, and `switch` statements are separated from following statements by a blank line
-* [ ] One file per primary type
-* [ ] Production methods stay with their type, except for documented build/generated cases
-* [ ] Constructors appear directly above their type
-* [ ] Each function, type, and package has one clear responsibility
-* [ ] Functions are small and focused; coordinators use named operations
-* [ ] Helpers reduce complexity without unnecessary indirection or shared state
-* [ ] Named returns used appropriately
-* [ ] No naked returns
-* [ ] Declarations use `var` or a documented `:=` exception
-* [ ] No shadowing
-* [ ] External/operation errors include context
-* [ ] Sentinel/state errors follow the API's contract
-* [ ] Existing error contracts and resource ownership are preserved
-* [ ] Exported symbols have Go doc comments
-* [ ] Tests cover meaningful behavior changes and isolate shared state
-* [ ] Relevant checks from [docs/development.md](docs/development.md) passed, or limitations are recorded
-* [ ] Unrelated style changes are excluded and pre-existing user edits are preserved
+- [ ] `gofmt` applied.
+- [ ] Root package is focused on the public API and orchestration.
+- [ ] Distinct responsibilities are organized into small, cohesive packages without unnecessary coupling or fragmentation.
+- [ ] One file per primary type.
+- [ ] All methods for a type live in the same file as the type definition.
+- [ ] Standalone helper functions reside in `utils.go`.
+- [ ] Constructors follow the `New`/`Make` naming convention.
+- [ ] Constructors appear directly above their type, with `New` before `Make` when both exist.
+- [ ] Constructor initialization logic is reused when safe, rather than duplicated.
+- [ ] Constructors orchestrate focused operations and do not copy non-copyable state.
+- [ ] Blank lines follow multiline `var` blocks and loops when applicable.
+- [ ] Names are concise and intention-revealing.
+- [ ] Functions are small and focused, with decomposition driven by responsibility.
+- [ ] Direct returns are preferred over unnecessary intermediate state.
+- [ ] Named returns are used appropriately.
+- [ ] No naked returns in value-returning functions.
+- [ ] `var` is preferred over `:=`, except for appropriate local declarations.
+- [ ] No variable shadowing.
+- [ ] Assignment and error checks are combined where appropriate, with direct assignment to destination fields when safe.
+- [ ] Control flow is flat and uses early returns where appropriate.
+- [ ] Switch statements are preferred for mutually exclusive branches, including boolean alternatives.
+- [ ] Independent conditions remain independent `if` statements.
+- [ ] External and operational errors include context and preserve underlying errors.
+- [ ] Sentinel and state errors remain direct when appropriate.
+- [ ] Multi-step cleanup is extracted and both primary and cleanup errors are preserved.
+- [ ] Exported symbols have GoDoc comments.
+- [ ] Tests cover behavior and relevant edge cases.
