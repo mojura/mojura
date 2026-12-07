@@ -3,38 +3,32 @@ package action
 import "fmt"
 
 const (
-	// TypeUnset represents an unset block type
+	// TypeUnset represents an unset block type.
 	TypeUnset Type = iota
-	// TypeWrite represents a write action block
+	// TypeWrite represents a write action block.
 	TypeWrite
 	// TypeDelete represents a delete action block.
 	TypeDelete
-	// TypeComment represents a comment block
+	// TypeComment represents a comment block.
 	TypeComment
 )
-
-const invalidactiontypeLayout = "invalid type, <%d> is not supported"
 
 // Type identifies a history action kind.
 type Type uint8
 
-// Validate will ensure a type is valid
+// Validate ensures the type is a supported action kind.
 func (t Type) Validate() (err error) {
 	switch t {
-	case TypeWrite:
-	case TypeDelete:
-	case TypeComment:
+	case TypeWrite, TypeDelete, TypeComment:
+		return nil
 
 	default:
-		// Currently set as an unsupported type, return error
-		return fmt.Errorf(invalidactiontypeLayout, t)
+		return fmt.Errorf("invalid type, <%d> is not supported", t)
 	}
-
-	return
 }
 
 // String returns the action name, or "invalid" for unknown types.
-func (t Type) String() string {
+func (t Type) String() (out string) {
 	switch t {
 	case TypeUnset:
 		return "unset"
@@ -46,7 +40,6 @@ func (t Type) String() string {
 		return "comment"
 
 	default:
-		// Current type is not supported, return invalid
 		return "invalid"
 	}
 }

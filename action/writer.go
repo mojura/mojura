@@ -2,18 +2,22 @@ package action
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 
 	"github.com/mojura/enkodo"
 )
 
 // MakeWriter creates an action encoder writing blocks to w.
-func MakeWriter(w BlockWriter) (a Writer) {
-	a.buf = bytes.NewBuffer(nil)
-	a.w = w
-	return
+func MakeWriter(w BlockWriter) (out Writer) {
+	out.buf = bytes.NewBuffer(nil)
+	out.w = w
+	return out
 }
 
-// Writer encodes write and delete actions. It is not safe for concurrent use.
+// Writer encodes write and delete actions. It is not safe for concurrent use,
+// and reuses an internal buffer across calls; its BlockWriter must not retain
+// the slice passed to Write after returning.
 type Writer struct {
 	buf *bytes.Buffer
 	w   BlockWriter
@@ -30,6 +34,14 @@ func (w *Writer) Delete(entryID []byte) (err error) {
 }
 
 func (w *Writer) addBlock(t Type, entryID, value []byte) (err error) {
+	if w == nil || w.w == nil {
+		return errors.New("cannot write action with nil writer")
+	}
+
+	if w.buf == nil {
+		w.buf = bytes.NewBuffer(nil)
+	}
+
 	var a Action
 	a.Key = entryID
 	a.Value = value
@@ -37,8 +49,12 @@ func (w *Writer) addBlock(t Type, entryID, value []byte) (err error) {
 
 	w.buf.Reset()
 	if err = enkodo.NewWriter(w.buf).Encode(&a); err != nil {
-		return
+		return fmt.Errorf("encode action: %w", err)
 	}
 
-	return w.w.Write(w.buf.Bytes())
+	if err = w.w.Write(w.buf.Bytes()); err != nil {
+		return fmt.Errorf("write action block: %w", err)
+	}
+
+	return nil
 }
