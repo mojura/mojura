@@ -26,16 +26,14 @@ func (r Relationship) Has(relationshipID string) (has bool) {
 
 func (r Relationship) delta(old Relationship, onAdd, onRemove RelationshipFn) (err error) {
 	if err = r.addNew(old, onAdd); err != nil {
-		err = fmt.Errorf("error setting relationship <%s>: %v", old, err)
-		return
+		return fmt.Errorf("error setting relationship <%s>: %w", old, err)
 	}
 
 	if err = r.removeOld(old, onRemove); err != nil {
-		err = fmt.Errorf("error unsetting relationship <%s>: %v", old, err)
-		return
+		return fmt.Errorf("error unsetting relationship <%s>: %w", old, err)
 	}
 
-	return
+	return nil
 }
 
 func (r Relationship) addNew(old Relationship, onAdd RelationshipFn) (err error) {
@@ -45,11 +43,11 @@ func (r Relationship) addNew(old Relationship, onAdd RelationshipFn) (err error)
 		}
 
 		if err = onAdd([]byte(id)); err != nil {
-			return
+			return err
 		}
 	}
 
-	return
+	return nil
 }
 
 func (r Relationship) removeOld(old Relationship, onRemove RelationshipFn) (err error) {
@@ -59,11 +57,11 @@ func (r Relationship) removeOld(old Relationship, onRemove RelationshipFn) (err 
 		}
 
 		if err = onRemove([]byte(id)); err != nil {
-			return
+			return err
 		}
 	}
 
-	return
+	return nil
 }
 
 // RelationshipFn is called for relationship comparison funcs

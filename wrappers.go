@@ -4,7 +4,7 @@ package mojura
 func MakeWrapper[T Value](m *Mojura[T]) (w Wrapper[T]) {
 	w.ReadWrapper = MakeReadWrapper(m)
 	w.WriteWrapper = MakeWriteWrapper(m)
-	return
+	return w
 }
 
 // Wrapper combines ReadWrapper and WriteWrapper for the same database.
