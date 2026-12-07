@@ -208,3 +208,159 @@ func ExampleMojura_ForEach() {
 		return
 	}
 }
+
+func ExampleMojura_Update() {
+	var (
+		dir     string
+		db      *mojura.Mojura[*Record]
+		created *Record
+		updated *Record
+		err     error
+	)
+
+	if dir, err = os.MkdirTemp("", "mojura-example-"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+
+	if db, err = mojura.New[*Record](mojura.MakeOpts("messages", dir), "owners", "tags"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer db.Close()
+
+	if created, err = db.New(&Record{
+		OwnerID: "user_1",
+		Tags:    []string{"go", "databases"},
+		Message: "Hello, Mojura!",
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	if updated, err = db.Update(created.ID, func(value *Record) error {
+		value.Message = "Updated message"
+		return nil
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Printf("Updated: %s\n", updated.Message)
+}
+
+func ExampleMojura_Put() {
+	var (
+		dir      string
+		db       *mojura.Mojura[*Record]
+		created  *Record
+		replaced *Record
+		err      error
+	)
+
+	if dir, err = os.MkdirTemp("", "mojura-example-"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+
+	if db, err = mojura.New[*Record](mojura.MakeOpts("messages", dir), "owners", "tags"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer db.Close()
+
+	if created, err = db.New(&Record{
+		OwnerID: "user_1",
+		Tags:    []string{"go", "databases"},
+		Message: "Hello, Mojura!",
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	created.Message = "Replaced message"
+	if replaced, err = db.Put(created.ID, created); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Printf("Put: %s\n", replaced.Message)
+}
+
+func ExampleMojura_Delete() {
+	var (
+		dir     string
+		db      *mojura.Mojura[*Record]
+		created *Record
+		deleted *Record
+		err     error
+	)
+
+	if dir, err = os.MkdirTemp("", "mojura-example-"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+
+	if db, err = mojura.New[*Record](mojura.MakeOpts("messages", dir), "owners", "tags"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer db.Close()
+
+	if created, err = db.New(&Record{
+		OwnerID: "user_1",
+		Tags:    []string{"go", "databases"},
+		Message: "Hello, Mojura!",
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	if deleted, err = db.Delete(created.ID); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Printf("Deleted %s\n", deleted.ID)
+}
+
+func ExampleMojura_Exists() {
+	var (
+		dir     string
+		db      *mojura.Mojura[*Record]
+		created *Record
+		exists  bool
+		err     error
+	)
+
+	if dir, err = os.MkdirTemp("", "mojura-example-"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+
+	if db, err = mojura.New[*Record](mojura.MakeOpts("messages", dir), "owners", "tags"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer db.Close()
+
+	if created, err = db.New(&Record{
+		OwnerID: "user_1",
+		Tags:    []string{"go", "databases"},
+		Message: "Hello, Mojura!",
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	if exists, err = db.Exists(created.ID); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Printf("Exists: %t\n", exists)
+}
