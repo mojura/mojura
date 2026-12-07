@@ -3,7 +3,7 @@ package mojura
 var defaultFilteringOpts = &FilteringOpts{Limit: -1}
 
 // NewFilteringOpts creates query options with the supplied filters and unlimited results.
-func NewFilteringOpts(fs ...Filter) *FilteringOpts {
+func NewFilteringOpts(fs ...Filter) (out *FilteringOpts) {
 	var f FilteringOpts
 	f.Filters = fs
 	f.Limit = defaultFilteringOpts.Limit

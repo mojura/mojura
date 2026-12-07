@@ -10,17 +10,22 @@ import (
 var _ filterCursor = &baseComparisonCursor[*Entry]{}
 
 func newBaseComparisonCursor[T Value](txn *Transaction[T], f *filters.ComparisonFilter) (cur *baseComparisonCursor[T], err error) {
-	var c baseComparisonCursor[T]
-	parent := txn.txn.GetBucket(entriesBktKey)
-	c.cur = parent.Cursor()
+	var parent backend.Bucket
+	if parent, err = txn.getEntriesBucket(); err != nil {
+		return nil, err
+	}
 
+	var c baseComparisonCursor[T]
+	c.cur = parent.Cursor()
 	c.txn = txn
-	c.isMatch = filters.ComparisonFn(f.Comparison)
+	c.isMatch = f.Comparison
+	if c.isMatch == nil {
+		c.isMatch = func(string) (bool, error) { return true, nil }
+	}
 
 	c.rangeStart = []byte(f.RangeStart)
 	c.rangeEnd = []byte(f.RangeEnd)
-	cur = &c
-	return
+	return &c, nil
 }
 
 type baseComparisonCursor[T Value] struct {
@@ -51,13 +56,12 @@ func (c *baseComparisonCursor[T]) rangeEndCheck(entryID []byte) (ok bool) {
 }
 
 func (c *baseComparisonCursor[T]) getCurrentRelationshipID() (relationshipID string) {
-	return string("")
+	return ""
 }
 
 func (c *baseComparisonCursor[T]) next() (entryID []byte, err error) {
 	if c.cur == nil {
-		err = Break
-		return
+		return nil, Break
 	}
 
 	// Set next entry ID
@@ -65,41 +69,36 @@ func (c *baseComparisonCursor[T]) next() (entryID []byte, err error) {
 	switch {
 	// Ensure the entry exists
 	case len(entryID) == 0:
-		err = Break
-		return
-	// Ensure the current relationship ID does not exceed the start range
-	case !c.rangeEndCheck(entryID):
-		entryID = nil
-		err = Break
-		return
+		return nil, Break
+	// Ensure the entry ID is within the configured range
+	case !c.rangeStartCheck(entryID) || !c.rangeEndCheck(entryID):
+		return nil, Break
 	}
 
-	return
+	return entryID, nil
 }
 
 func (c *baseComparisonCursor[T]) nextUntilMatch(entryID []byte) (matchingEntryID []byte, err error) {
 	var isMatch bool
 	for err == nil {
-		// This []byte -> string conversion should be non-existent after the compier pass
+		// This []byte -> string conversion should be non-existent after the compiler pass
 		isMatch, err = c.isMatch(string(entryID))
 		switch {
 		case err != nil:
-			return
+			return nil, err
 		case isMatch:
-			matchingEntryID = entryID
-			return
+			return entryID, nil
 		default:
 			entryID, err = c.next()
 		}
 	}
 
-	return
+	return nil, err
 }
 
 func (c *baseComparisonCursor[T]) prev() (entryID []byte, err error) {
 	if c.cur == nil {
-		err = Break
-		return
+		return nil, Break
 	}
 
 	// Set previous entry ID
@@ -107,78 +106,96 @@ func (c *baseComparisonCursor[T]) prev() (entryID []byte, err error) {
 	switch {
 	// Ensure the entry exists
 	case len(entryID) == 0:
-		err = Break
-		return
-
-	// Ensure the current relationship ID does not exceed the start range
-	case !c.rangeStartCheck(entryID):
-		entryID = nil
-		err = Break
-		return
+		return nil, Break
+	// Ensure the entry ID is within the configured range
+	case !c.rangeStartCheck(entryID) || !c.rangeEndCheck(entryID):
+		return nil, Break
 	}
 
-	return
+	return entryID, nil
 }
 
 func (c *baseComparisonCursor[T]) prevUntilMatch(entryID []byte) (matchingEntryID []byte, err error) {
 	var isMatch bool
 	for err == nil {
-		// This []byte -> string conversion should be non-existent after the compier pass
+		// This []byte -> string conversion should be non-existent after the compiler pass
 		isMatch, err = c.isMatch(string(entryID))
 		switch {
 		case err != nil:
-			return
+			return nil, err
 		case isMatch:
-			matchingEntryID = entryID
-			return
+			return entryID, nil
 		default:
 			entryID, err = c.prev()
 		}
 	}
 
-	return
+	return nil, err
 }
 
 func (c *baseComparisonCursor[T]) first() (entryID []byte, err error) {
-	if entryID, _ = c.cur.First(); entryID == nil {
-		err = Break
-		return
+	switch {
+	case len(c.rangeStart) > 0:
+		entryID, _ = c.cur.Seek(c.rangeStart)
+	default:
+		entryID, _ = c.cur.First()
 	}
 
-	return
+	if entryID == nil {
+		return nil, Break
+	}
+
+	if !c.rangeEndCheck(entryID) {
+		return nil, Break
+	}
+
+	return entryID, nil
 }
 
 func (c *baseComparisonCursor[T]) last() (entryID []byte, err error) {
-	if entryID, _ = c.cur.Last(); entryID == nil {
-		err = Break
-		return
+	switch {
+	case len(c.rangeEnd) > 0:
+		if entryID, _ = c.cur.Seek(c.rangeEnd); entryID == nil {
+			entryID, _ = c.cur.Last()
+		} else if bytes.Compare(entryID, c.rangeEnd) > 0 {
+			entryID, _ = c.cur.Prev()
+		}
+	default:
+		entryID, _ = c.cur.Last()
 	}
 
-	return
+	if entryID == nil {
+		return nil, Break
+	}
+
+	if !c.rangeStartCheck(entryID) {
+		return nil, Break
+	}
+
+	return entryID, nil
 }
 
 func (c *baseComparisonCursor[T]) hasForward(entryID []byte) (ok bool, err error) {
 	var iteratingEntryID []byte
 	if iteratingEntryID, err = c.first(); err != nil {
-		return
+		return false, err
 	}
 
 	if iteratingEntryID, err = c.nextUntilMatch(iteratingEntryID); err != nil {
-		return
+		return false, err
 	}
 
 	for {
 		if bytes.Equal(entryID, iteratingEntryID) {
-			ok = true
-			return
+			return true, nil
 		}
 
 		if iteratingEntryID, err = c.next(); err != nil {
-			return
+			return false, err
 		}
 
 		if iteratingEntryID, err = c.nextUntilMatch(iteratingEntryID); err != nil {
-			return
+			return false, err
 		}
 	}
 }
@@ -186,25 +203,24 @@ func (c *baseComparisonCursor[T]) hasForward(entryID []byte) (ok bool, err error
 func (c *baseComparisonCursor[T]) hasReverse(entryID []byte) (ok bool, err error) {
 	var iteratingEntryID []byte
 	if iteratingEntryID, err = c.last(); err != nil {
-		return
+		return false, err
 	}
 
 	if iteratingEntryID, err = c.prevUntilMatch(iteratingEntryID); err != nil {
-		return
+		return false, err
 	}
 
 	for {
 		if bytes.Equal(entryID, iteratingEntryID) {
-			ok = true
-			return
+			return true, nil
 		}
 
 		if iteratingEntryID, err = c.prev(); err != nil {
-			return
+			return false, err
 		}
 
 		if iteratingEntryID, err = c.prevUntilMatch(iteratingEntryID); err != nil {
-			return
+			return false, err
 		}
 	}
 }
@@ -212,13 +228,20 @@ func (c *baseComparisonCursor[T]) hasReverse(entryID []byte) (ok bool, err error
 // SeekForward will seek the provided ID in a forward direction
 func (c *baseComparisonCursor[T]) SeekForward(relationshipID, seekID []byte) (entryID []byte, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return nil, err
 	}
 
-	entryID, _ = c.cur.Seek([]byte(seekID))
+	if len(c.rangeStart) > 0 && bytes.Compare(seekID, c.rangeStart) < 0 {
+		seekID = c.rangeStart
+	}
+
+	entryID, _ = c.cur.Seek(seekID)
 	if entryID == nil {
-		err = Break
-		return
+		return nil, Break
+	}
+
+	if !c.rangeStartCheck(entryID) || !c.rangeEndCheck(entryID) {
+		return nil, Break
 	}
 
 	return c.nextUntilMatch(entryID)
@@ -227,13 +250,29 @@ func (c *baseComparisonCursor[T]) SeekForward(relationshipID, seekID []byte) (en
 // SeekReverse will seek the provided ID in a reverse direction
 func (c *baseComparisonCursor[T]) SeekReverse(relationshipID, seekID []byte) (entryID []byte, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return nil, err
 	}
 
-	entryID, _ = c.cur.Seek([]byte(seekID))
+	if len(c.rangeEnd) > 0 && bytes.Compare(seekID, c.rangeEnd) > 0 {
+		if entryID, err = c.last(); err != nil {
+			return nil, err
+		}
+
+		return c.prevUntilMatch(entryID)
+	}
+
+	if entryID, _ = c.cur.Seek(seekID); entryID == nil {
+		entryID, _ = c.cur.Last()
+	} else if len(c.rangeEnd) > 0 && bytes.Compare(entryID, c.rangeEnd) > 0 {
+		entryID, _ = c.cur.Prev()
+	}
+
 	if entryID == nil {
-		err = Break
-		return
+		return nil, Break
+	}
+
+	if !c.rangeStartCheck(entryID) || !c.rangeEndCheck(entryID) {
+		return nil, Break
 	}
 
 	return c.prevUntilMatch(entryID)
@@ -242,25 +281,24 @@ func (c *baseComparisonCursor[T]) SeekReverse(relationshipID, seekID []byte) (en
 // First will return the first entry
 func (c *baseComparisonCursor[T]) First() (entryID []byte, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return nil, err
 	}
 
 	if entryID, err = c.first(); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.nextUntilMatch(entryID)
-
 }
 
 // Next will return the next entry
 func (c *baseComparisonCursor[T]) Next() (entryID []byte, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return nil, err
 	}
 
 	if entryID, err = c.next(); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.nextUntilMatch(entryID)
@@ -269,11 +307,11 @@ func (c *baseComparisonCursor[T]) Next() (entryID []byte, err error) {
 // Prev will return the previous entry
 func (c *baseComparisonCursor[T]) Prev() (entryID []byte, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return nil, err
 	}
 
 	if entryID, err = c.prev(); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.prevUntilMatch(entryID)
@@ -282,11 +320,11 @@ func (c *baseComparisonCursor[T]) Prev() (entryID []byte, err error) {
 // Last will return the last entry
 func (c *baseComparisonCursor[T]) Last() (entryID []byte, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return nil, err
 	}
 
 	if entryID, err = c.last(); err != nil {
-		return
+		return nil, err
 	}
 
 	return c.prevUntilMatch(entryID)
@@ -295,29 +333,31 @@ func (c *baseComparisonCursor[T]) Last() (entryID []byte, err error) {
 // HasForward will determine if an entry exists in a forward direction
 func (c *baseComparisonCursor[T]) HasForward(entryID []byte) (ok bool, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return false, err
 	}
 
 	if ok, err = c.hasForward(entryID); err == Break {
 		err = nil
 	}
 
-	return
+	return ok, err
 }
 
 // HasReverse will determine if an entry exists in a reverse direction
 func (c *baseComparisonCursor[T]) HasReverse(entryID []byte) (ok bool, err error) {
 	if err = c.txn.cc.isDone(); err != nil {
-		return
+		return false, err
 	}
 
 	if ok, err = c.hasReverse(entryID); err == Break {
 		err = nil
 	}
 
-	return
+	return ok, err
 }
 
 func (c *baseComparisonCursor[T]) teardown() {
-
+	c.cur = nil
+	c.txn = nil
+	c.isMatch = nil
 }

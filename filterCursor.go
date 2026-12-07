@@ -9,14 +9,25 @@ import (
 func newFilterCursor[T Value](txn *Transaction[T], f Filter) (fc filterCursor, err error) {
 	switch n := f.(type) {
 	case *filters.MatchFilter:
+		if n == nil {
+			return nil, fmt.Errorf("invalid filter: nil %T", n)
+		}
+
 		return newMatchCursor(txn, n)
 	case *filters.InverseMatchFilter:
+		if n == nil {
+			return nil, fmt.Errorf("invalid filter: nil %T", n)
+		}
+
 		return newInverseMatchCursor(txn, n)
 	case *filters.ComparisonFilter:
+		if n == nil {
+			return nil, fmt.Errorf("invalid filter: nil %T", n)
+		}
+
 		return newComparisonCursor(txn, n)
 	default:
-		err = fmt.Errorf("filter of %T is not supported", n)
-		return
+		return nil, fmt.Errorf("filter of %T is not supported", n)
 	}
 }
 
