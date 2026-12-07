@@ -17,7 +17,7 @@ Both `Name` and `Dir` are required. Create the directory before `New`; the defau
 Bolt backend opens the file before Kiroku initialization and does not create its
 parent directory. Relative paths are relative to the process working directory;
 Mojura does not change it. Use a separate directory for each primary/mirror instance.
-The [basic example](../examples/basic/main.go) uses `os.MkdirTemp` and cleans up after
+The [example tests](../example_test.go) use `os.MkdirTemp` and clean up after
 closing; persistent applications can use `os.MkdirAll` on their chosen data path.
 
 `Namespace`, when non-empty, makes `FullName()` return `namespace_name`; otherwise

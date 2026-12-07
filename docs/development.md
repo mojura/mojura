@@ -21,11 +21,11 @@ limitations that must not be mistaken for working features.
 | Batching and context | [batcher.go](../batcher.go), [call.go](../call.go), [calls.go](../calls.go), [contextContainer.go](../contextContainer.go) | Call queues, retries, completion, cancellation checks. |
 | Serialization and history | [encoder.go](../encoder.go), [jsonEncoder.go](../jsonEncoder.go), [encryptedJSONEncoder.go](../encryptedJSONEncoder.go), [action](../action), [blockwriter.go](../blockwriter.go), [meta.go](../meta.go) | Entry codecs, binary history actions, next-ID state. |
 | Wrappers and logging | [readWrapper.go](../readWrapper.go), [writeWrapper.go](../writeWrapper.go), [wrappers.go](../wrappers.go), [logger.go](../logger.go), [logLine.go](../logLine.go) | Restricted method sets and formatted logs. |
-| Examples and tests | [examples/basic](../examples/basic), [mojura_test.go](../mojura_test.go), cursor/encoder `*_test.go` files | Executable setup example, CRUD/index/history integration, cursor cases, encryption cases. |
+| Examples and tests | [example_test.go](../example_test.go), [mojura_test.go](../mojura_test.go), cursor/encoder `*_test.go` files | Runnable `godoc` examples, CRUD/index/history integration, cursor cases, encryption cases. |
 
-The root package is a library. `action` and `filters` are library subpackages;
-`examples/basic` is the executable. There is no application server, plugin system,
-CLI, Makefile, configuration parser, or checked-in CI workflow.
+The root package is a library. `action` and `filters` are library subpackages.
+There is no application server, plugin system, CLI, Makefile, configuration
+parser, or checked-in CI workflow.
 
 ## Verification
 
@@ -35,7 +35,7 @@ Use Go 1.25.0 or newer, as declared in [go.mod](../go.mod). From the root:
 go test ./...
 go vet ./...
 go build ./...
-go run ./examples/basic
+go test -run Example .
 ```
 
 Use `gofmt -w` on changed Go files. For concurrency, transaction, batching, cursor,
@@ -49,10 +49,11 @@ Do not run two test processes at once in the same checkout. Existing tests share
 `./test_data`, create a local Kiroku `IOSource`, and remove the directory in cleanup.
 Some cases lack complete cleanup, so a crash or an isolated test can leave files
 behind. Inspect leftovers and remove only disposable test artifacts you own before
-retrying. Do not put application data in that directory. The external-package
-example in [example_test.go](../example_test.go) has an output assertion and runs
-under `go test`. It replaces the old examples that relied on package test globals.
-Use `examples/basic` for the complete CRUD integration example.
+retrying. Do not put application data in that directory.
+[example_test.go](../example_test.go) provides `ExampleNew` with an
+`// Output:` assertion that runs under `go test`, plus `ExampleMojura_*` `godoc`
+examples for CRUD, filtering, and iteration. It replaces the old examples that
+relied on package test globals.
 
 Use `t.TempDir`, `t.Cleanup`, and explicit close/error handling for new integration
 tests. Close databases before removing directories. Avoid `t.Parallel` for existing
@@ -66,7 +67,7 @@ For a restricted build-cache environment:
 GOCACHE=/tmp/mojura-go-build go test ./...
 GOCACHE=/tmp/mojura-go-build go vet ./...
 GOCACHE=/tmp/mojura-go-build go build ./...
-GOCACHE=/tmp/mojura-go-build go run ./examples/basic
+GOCACHE=/tmp/mojura-go-build go test -run Example .
 ```
 
 The module cache must contain dependencies or have permission/network access to
@@ -219,7 +220,7 @@ coverage when those implementations change.
 
 ## Documentation maintenance
 
-Keep source comments, README snippets, `examples/basic`, and the corresponding
+Keep source comments, README snippets, `example_test.go`, and the corresponding
 guide aligned whenever an API changes. Keep `AGENTS.md` concise enough to serve as
 the starting instructions and let `CLAUDE.md` delegate to it. Preserve the shared
 style preferences while applying them to Mojura's value/backend/history model.

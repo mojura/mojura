@@ -45,14 +45,15 @@ uses this module directly and needs no additional `go get` command.
 From this repository's root:
 
 ```sh
-go run ./examples/basic
+go test -run Example .
 ```
 
-The [complete program](examples/basic/main.go) and its
-[record type](examples/basic/record.go) demonstrate creation, reading, filtering,
-updating, replacing, iteration, deletion, and close/error handling. It creates a
-fresh temporary directory and removes it after closing. No external service or
-configuration file is needed.
+You can also browse the `godoc` examples with `go doc` or by viewing
+[example_test.go](example_test.go). They demonstrate creating, reading,
+filtering, updating, replacing, iterating, deleting, and checking records, as
+well as close/error handling. Each example creates a fresh temporary directory
+and removes it after closing. No external service or configuration file is
+needed.
 
 Expected application output:
 
