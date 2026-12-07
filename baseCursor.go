@@ -3,6 +3,7 @@ package mojura
 import (
 	"strings"
 
+	"github.com/gdbu/errors"
 	"github.com/mojura/backend"
 )
 
@@ -26,13 +27,21 @@ type baseCursor[T Value] struct {
 	cur backend.Cursor
 }
 
+func (c *baseCursor[T]) isDone() (err error) {
+	if c == nil || c.txn == nil || c.txn.cc == nil {
+		return errors.ErrIsClosed
+	}
+
+	return c.txn.cc.isDone()
+}
+
 func (c *baseCursor[T]) getCurrentRelationshipID() (relationshipID string) {
 	return ""
 }
 
 // Seek will seek the provided ID
 func (c *baseCursor[T]) Seek(seekID string) (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -52,7 +61,7 @@ func (c *baseCursor[T]) SeekReverse(seekID string) (val T, err error) {
 
 // First will return the first entry
 func (c *baseCursor[T]) First() (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -66,7 +75,7 @@ func (c *baseCursor[T]) First() (val T, err error) {
 
 // Last will return the last entry
 func (c *baseCursor[T]) Last() (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -80,7 +89,7 @@ func (c *baseCursor[T]) Last() (val T, err error) {
 
 // Next will return the next entry
 func (c *baseCursor[T]) Next() (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -94,7 +103,7 @@ func (c *baseCursor[T]) Next() (val T, err error) {
 
 // Prev will return the previous entry
 func (c *baseCursor[T]) Prev() (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 

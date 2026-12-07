@@ -3,6 +3,7 @@ package mojura
 import (
 	"bytes"
 
+	"github.com/gdbu/errors"
 	"github.com/mojura/backend"
 	"github.com/mojura/mojura/filters"
 )
@@ -116,11 +117,15 @@ func (c *comparisonCursor[T]) nextBucket() (bktKey []byte, err error) {
 func (c *comparisonCursor[T]) setNextCursor() (err error) {
 	var bktKey []byte
 	if bktKey, err = c.nextBucket(); err != nil {
+		c.cur = nil
+		c.currentRelationshipID = nil
 		return err
 	}
 
 	var bkt backend.Bucket
 	if bkt = c.parent.GetBucket(bktKey); bkt == nil {
+		c.cur = nil
+		c.currentRelationshipID = nil
 		return Break
 	}
 
@@ -132,6 +137,10 @@ func (c *comparisonCursor[T]) setNextCursor() (err error) {
 func (c *comparisonCursor[T]) nextUntilMatch(entryID []byte) (matchingEntryID []byte, err error) {
 	var isMatch bool
 	for err == nil {
+		if err = c.isDone(); err != nil {
+			return nil, err
+		}
+
 		// This []byte -> string conversion should be non-existent after the compiler pass
 		isMatch, err = c.isMatch(string(c.currentRelationshipID))
 		switch {
@@ -194,11 +203,15 @@ func (c *comparisonCursor[T]) prevBucket() (bktKey []byte, err error) {
 func (c *comparisonCursor[T]) setPrevCursor() (err error) {
 	var bktKey []byte
 	if bktKey, err = c.prevBucket(); err != nil {
+		c.cur = nil
+		c.currentRelationshipID = nil
 		return err
 	}
 
 	var bkt backend.Bucket
 	if bkt = c.parent.GetBucket(bktKey); bkt == nil {
+		c.cur = nil
+		c.currentRelationshipID = nil
 		return Break
 	}
 
@@ -210,6 +223,10 @@ func (c *comparisonCursor[T]) setPrevCursor() (err error) {
 func (c *comparisonCursor[T]) prevUntilMatch(entryID []byte) (matchingEntryID []byte, err error) {
 	var isMatch bool
 	for err == nil {
+		if err = c.isDone(); err != nil {
+			return nil, err
+		}
+
 		// This []byte -> string conversion should be non-existent after the compiler pass
 		isMatch, err = c.isMatch(string(c.currentRelationshipID))
 		switch {
@@ -225,9 +242,21 @@ func (c *comparisonCursor[T]) prevUntilMatch(entryID []byte) (matchingEntryID []
 	return nil, err
 }
 
+func (c *comparisonCursor[T]) isDone() (err error) {
+	if c == nil || c.txn == nil || c.txn.cc == nil {
+		return errors.ErrIsClosed
+	}
+
+	return c.txn.cc.isDone()
+}
+
 func (c *comparisonCursor[T]) teardown() {
 	c.txn = nil
+	c.parent = nil
+	c.bktCur = nil
 	c.cur = nil
+	c.currentRelationshipID = nil
+	c.isMatch = nil
 }
 
 func (c *comparisonCursor[T]) firstBktKey() (bktKey []byte, err error) {
@@ -367,6 +396,10 @@ func (c *comparisonCursor[T]) hasForward(entryID []byte) (ok bool, err error) {
 	}
 
 	for {
+		if err = c.isDone(); err != nil {
+			return false, err
+		}
+
 		if bytes.Equal(entryID, iteratingEntryID) {
 			return true, nil
 		}
@@ -392,6 +425,10 @@ func (c *comparisonCursor[T]) hasReverse(entryID []byte) (ok bool, err error) {
 	}
 
 	for {
+		if err = c.isDone(); err != nil {
+			return false, err
+		}
+
 		if bytes.Equal(entryID, iteratingEntryID) {
 			return true, nil
 		}
@@ -408,7 +445,7 @@ func (c *comparisonCursor[T]) hasReverse(entryID []byte) (ok bool, err error) {
 
 // SeekForward will seek the provided ID in a forward direction
 func (c *comparisonCursor[T]) SeekForward(relationshipID, seekID []byte) (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -450,7 +487,7 @@ func (c *comparisonCursor[T]) SeekForward(relationshipID, seekID []byte) (entryI
 
 // SeekReverse will seek the provided ID in a reverse direction
 func (c *comparisonCursor[T]) SeekReverse(relationshipID, seekID []byte) (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -515,7 +552,7 @@ func (c *comparisonCursor[T]) SeekReverse(relationshipID, seekID []byte) (entryI
 
 // First will return the first entry
 func (c *comparisonCursor[T]) First() (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -528,7 +565,7 @@ func (c *comparisonCursor[T]) First() (entryID []byte, err error) {
 
 // Next will return the next entry
 func (c *comparisonCursor[T]) Next() (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -541,7 +578,7 @@ func (c *comparisonCursor[T]) Next() (entryID []byte, err error) {
 
 // Prev will return the previous entry
 func (c *comparisonCursor[T]) Prev() (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -554,7 +591,7 @@ func (c *comparisonCursor[T]) Prev() (entryID []byte, err error) {
 
 // Last will return the last entry
 func (c *comparisonCursor[T]) Last() (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -567,7 +604,7 @@ func (c *comparisonCursor[T]) Last() (entryID []byte, err error) {
 
 // HasForward will determine if an entry exists in a forward direction
 func (c *comparisonCursor[T]) HasForward(entryID []byte) (ok bool, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return false, err
 	}
 
@@ -580,7 +617,7 @@ func (c *comparisonCursor[T]) HasForward(entryID []byte) (ok bool, err error) {
 
 // HasReverse will determine if an entry exists in a reverse direction
 func (c *comparisonCursor[T]) HasReverse(entryID []byte) (ok bool, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return false, err
 	}
 

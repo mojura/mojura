@@ -3,6 +3,7 @@ package mojura
 import (
 	"bytes"
 
+	"github.com/gdbu/errors"
 	"github.com/mojura/backend"
 	"github.com/mojura/mojura/filters"
 )
@@ -33,8 +34,16 @@ type matchCursor[T Value] struct {
 	cur backend.Cursor
 }
 
+func (c *matchCursor[T]) isDone() (err error) {
+	if c == nil || c.txn == nil || c.txn.cc == nil {
+		return errors.ErrIsClosed
+	}
+
+	return c.txn.cc.isDone()
+}
+
 func (c *matchCursor[T]) seek(id []byte) (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -49,6 +58,10 @@ func (c *matchCursor[T]) seek(id []byte) (entryID []byte, err error) {
 func (c *matchCursor[T]) has(entryID []byte) (ok bool, err error) {
 	// Get the first key matching entryID (will get next key if entryID does not exist)
 	firstKey, _ := c.cur.Seek(entryID)
+	if firstKey == nil {
+		return false, nil
+	}
+
 	// If the first key matches the entry ID, we have a match
 	return bytes.Equal(entryID, firstKey), nil
 }
@@ -69,7 +82,7 @@ func (c *matchCursor[T]) SeekReverse(relationshipID, seekID []byte) (entryID []b
 
 // First will return the first entry
 func (c *matchCursor[T]) First() (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -83,7 +96,7 @@ func (c *matchCursor[T]) First() (entryID []byte, err error) {
 
 // Last will return the last entry
 func (c *matchCursor[T]) Last() (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -97,7 +110,7 @@ func (c *matchCursor[T]) Last() (entryID []byte, err error) {
 
 // Next will return the next entry
 func (c *matchCursor[T]) Next() (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -111,7 +124,7 @@ func (c *matchCursor[T]) Next() (entryID []byte, err error) {
 
 // Prev will return the previous entry
 func (c *matchCursor[T]) Prev() (entryID []byte, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return nil, err
 	}
 
@@ -125,7 +138,7 @@ func (c *matchCursor[T]) Prev() (entryID []byte, err error) {
 
 // HasForward will determine if an entry exists in a forward direction
 func (c *matchCursor[T]) HasForward(entryID []byte) (ok bool, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return false, err
 	}
 
@@ -134,7 +147,7 @@ func (c *matchCursor[T]) HasForward(entryID []byte) (ok bool, err error) {
 
 // HasReverse will determine if an entry exists in a reverse direction
 func (c *matchCursor[T]) HasReverse(entryID []byte) (ok bool, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return false, err
 	}
 
