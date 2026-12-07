@@ -7,6 +7,22 @@ import (
 	"github.com/mojura/mojura"
 )
 
+// Record is an example entry stored in a Mojura database.
+type Record struct {
+	mojura.Entry
+	OwnerID string   `json:"ownerID"`
+	Tags    []string `json:"tags"`
+	Message string   `json:"message"`
+}
+
+// GetRelationships returns the indexed relationships for Record.
+func (r *Record) GetRelationships() (relationships mojura.Relationships) {
+	relationships.Append(r.OwnerID)
+	// Copy the tag IDs so an Update callback cannot mutate the old index snapshot.
+	relationships.Append(append([]string(nil), r.Tags...)...)
+	return relationships
+}
+
 func ExampleNew() {
 	var (
 		dir string
@@ -45,4 +61,74 @@ func ExampleNew() {
 
 	fmt.Println("Created", created.ID)
 	// Output: Created 00000000
+}
+
+func ExampleMojura_New() {
+	var (
+		dir     string
+		db      *mojura.Mojura[*Record]
+		created *Record
+		err     error
+	)
+
+	if dir, err = os.MkdirTemp("", "mojura-example-"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+
+	if db, err = mojura.New[*Record](mojura.MakeOpts("messages", dir), "owners", "tags"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer db.Close()
+
+	if created, err = db.New(&Record{
+		OwnerID: "user_1",
+		Tags:    []string{"go", "databases"},
+		Message: "Hello, Mojura!",
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Printf("Created %s\n", created.ID)
+}
+
+func ExampleMojura_Get() {
+	var (
+		dir     string
+		db      *mojura.Mojura[*Record]
+		created *Record
+		fetched *Record
+		err     error
+	)
+
+	if dir, err = os.MkdirTemp("", "mojura-example-"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer os.RemoveAll(dir)
+
+	if db, err = mojura.New[*Record](mojura.MakeOpts("messages", dir), "owners", "tags"); err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer db.Close()
+
+	if created, err = db.New(&Record{
+		OwnerID: "user_1",
+		Tags:    []string{"go", "databases"},
+		Message: "Hello, Mojura!",
+	}); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	if fetched, err = db.Get(created.ID); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	fmt.Printf("Read: %s\n", fetched.Message)
 }
