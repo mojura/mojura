@@ -5,6 +5,7 @@ import (
 	stderrors "errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1095,5 +1096,217 @@ func Test_Transaction_PublicMethods(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("ReadTransaction() failed: %v", err)
+	}
+}
+
+func Test_Batcher_CallbackErrIsClosed(t *testing.T) {
+	t.Run("RetryBatchFail true retries healthy calls around callback ErrIsClosed", func(t *testing.T) {
+		opts := MakeOpts("test", t.TempDir())
+		opts.MaxBatchCalls = 3
+		opts.MaxBatchDuration = 5 * time.Second
+		opts.RetryBatchFail = true
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+		var (
+			wg   sync.WaitGroup
+			errs = make([]error, 3)
+			ids  = make([]string, 3)
+		)
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[0] = m.Batch(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+				created, err := txn.New(&testStruct{UserID: "u1", Value: "first"})
+				if err != nil {
+					return err
+				}
+				ids[0] = created.ID
+				return nil
+			})
+		}()
+		waitForBatchQueueCount(t, m, 1)
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[1] = m.Batch(context.Background(), func(txn *Transaction[*testStruct]) error {
+				return errors.ErrIsClosed
+			})
+		}()
+		waitForBatchQueueCount(t, m, 2)
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[2] = m.Batch(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+				created, err := txn.New(&testStruct{UserID: "u2", Value: "third"})
+				if err != nil {
+					return err
+				}
+				ids[2] = created.ID
+				return nil
+			})
+		}()
+
+		wg.Wait()
+
+		if errs[0] != nil {
+			t.Fatalf("errs[0] = %v, want nil", errs[0])
+		}
+
+		if !stderrors.Is(errs[1], errors.ErrIsClosed) {
+			t.Fatalf("errs[1] = %v, want ErrIsClosed", errs[1])
+		}
+
+		if errs[2] != nil {
+			t.Fatalf("errs[2] = %v, want nil", errs[2])
+		}
+
+		if _, err := m.Get(ids[0]); err != nil {
+			t.Fatalf("Get(%q) failed: %v", ids[0], err)
+		}
+
+		if _, err := m.Get(ids[2]); err != nil {
+			t.Fatalf("Get(%q) failed: %v", ids[2], err)
+		}
+	})
+
+	t.Run("RetryBatchFail false wraps callback ErrIsClosed for preceding call", func(t *testing.T) {
+		opts := MakeOpts("test", t.TempDir())
+		opts.MaxBatchCalls = 2
+		opts.MaxBatchDuration = 5 * time.Second
+		opts.RetryBatchFail = false
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+		var (
+			wg   sync.WaitGroup
+			errs = make([]error, 2)
+		)
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[0] = m.Batch(context.Background(), func(txn *Transaction[*testStruct]) error {
+				_, err := txn.New(&testStruct{UserID: "u1", Value: "first"})
+				return err
+			})
+		}()
+		waitForBatchQueueCount(t, m, 1)
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[1] = m.Batch(context.Background(), func(txn *Transaction[*testStruct]) error {
+				return errors.ErrIsClosed
+			})
+		}()
+
+		wg.Wait()
+
+		if errs[0] == nil || errs[0] == errors.ErrIsClosed || !strings.Contains(errs[0].Error(), "error occurred within batch") {
+			t.Fatalf("errs[0] = %v, want wrapped batch error", errs[0])
+		}
+
+		if !stderrors.Is(errs[1], errors.ErrIsClosed) {
+			t.Fatalf("errs[1] = %v, want ErrIsClosed", errs[1])
+		}
+	})
+}
+
+func Test_Mojura_MirrorInitAndDrain(t *testing.T) {
+	t.Run("mirrorInitialization failure does not store typed-nil closer", func(t *testing.T) {
+		src, err := kiroku.NewIOSource(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewIOSource() failed: %v", err)
+		}
+
+		blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
+		if err = os.WriteFile(blockingFile, []byte("x"), 0o600); err != nil {
+			t.Fatalf("WriteFile() failed: %v", err)
+		}
+
+		opts := MakeOpts("test", blockingFile)
+		opts.IsMirror = true
+		opts.Source = src
+
+		var m Mojura[*testStruct]
+		m.opts = &opts
+
+		err = m.mirrorInitialization()
+		if err == nil || !strings.Contains(err.Error(), "error initializing consumer:") {
+			t.Fatalf("mirrorInitialization() error = %v, want wrapped consumer init error", err)
+		}
+
+		if m.c != nil {
+			t.Fatalf("m.c = %#v, want untyped nil", m.c)
+		}
+
+		if closeErr := m.closeResources(); closeErr != nil {
+			t.Fatalf("closeResources() failed: %v", closeErr)
+		}
+	})
+
+	t.Run("importTransaction drains while closed until dbClosed", func(t *testing.T) {
+		opts := MakeOpts("test", t.TempDir())
+		opts.IsMirror = true
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+		m.mux.Lock()
+		m.closed = true
+		m.mux.Unlock()
+
+		var createdID string
+		if err := m.importTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			created, err := txn.new(&testStruct{UserID: "u1", Value: "drained"})
+			if err != nil {
+				return err
+			}
+
+			createdID = created.ID
+			return nil
+		}); err != nil {
+			t.Fatalf("importTransaction() while draining failed: %v", err)
+		}
+
+		if createdID == "" {
+			t.Fatal("expected imported entry ID")
+		}
+
+		m.mux.Lock()
+		m.closed = false
+		m.mux.Unlock()
+
+		if err := m.Close(); err != nil {
+			t.Fatalf("Close() failed: %v", err)
+		}
+
+		if err := m.importTransaction(context.Background(), func(txn *Transaction[*testStruct]) error {
+			return nil
+		}); !stderrors.Is(err, errors.ErrIsClosed) {
+			t.Fatalf("importTransaction() after Close() = %v, want ErrIsClosed", err)
+		}
+	})
+}
+
+func Test_Mojura_Reindex_CancelledContext(t *testing.T) {
+	opts := MakeOpts("test", t.TempDir())
+	m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+	item := makeTestStruct("user_1", "contact_1", "group_1", "value")
+	if _, err := m.New(&item); err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := m.Reindex(ctx); !stderrors.Is(err, context.Canceled) {
+		t.Fatalf("Reindex(cancelled) = %v, want context.Canceled", err)
+	}
+
+	got, err := m.GetFirst(NewFilteringOpts(filters.Match("users", "user_1")))
+	if err != nil || got.ID != item.ID {
+		t.Fatalf("GetFirst() after cancelled Reindex = (%v, %v), want ID %q", got, err, item.ID)
 	}
 }

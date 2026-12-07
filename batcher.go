@@ -2,7 +2,6 @@ package mojura
 
 import (
 	"context"
-	stderrors "errors"
 	"fmt"
 	"sync"
 	"time"
@@ -74,23 +73,22 @@ func (b *batcher[T]) detachCalls() (cs calls[T]) {
 }
 
 // run performs the transactions in the batch and communicates results
-// back to DB.Batch.
+// back to Mojura.Batch.
 func (b *batcher[T]) run(cs calls[T]) {
 	if len(cs) == 0 {
 		// We have no calls to run, bail out
 		return
 	}
 
-	failIndex := -1
-	err := b.m.Transaction(context.Background(), func(txn *Transaction[T]) (err error) {
+	var (
+		failIndex = -1
+		err       error
+	)
+
+	err = b.m.Transaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		failIndex, err = b.performCalls(txn, cs)
 		return err
 	})
-
-	if stderrors.Is(err, errors.ErrIsClosed) {
-		cs.notifyAll(err)
-		return
-	}
 
 	// Check to see if we had no failures in our batch
 	if failIndex == -1 {
@@ -120,18 +118,19 @@ func (b *batcher[T]) handleError(cs calls[T], failIndex int, err error) {
 }
 
 func (b *batcher[T]) retry(cs calls[T], err error) {
-	if b.m.opts.RetryBatchFail {
+	switch b.m.opts.RetryBatchFail {
+	case true:
 		// Re-run the successful portion
 		// Note: This is expected to pass
 		b.run(cs)
-		return
+	default:
+		var groupErr = fmt.Errorf("error occurred within batch, but not within this request: %w", err)
+		// Notify group
+		cs.notifyAll(groupErr)
 	}
-
-	groupErr := fmt.Errorf("error occurred within batch, but not within this request: %w", err)
-	// Notify group
-	cs.notifyAll(groupErr)
 }
 
+// Append appends a batched transaction call and returns its result channel.
 func (b *batcher[T]) Append(ctx context.Context, fn TransactionFn[T]) (errC chan error) {
 	b.mux.Lock()
 	if b.closed {

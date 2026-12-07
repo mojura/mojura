@@ -120,7 +120,8 @@ type Mojura[T Value] struct {
 	relationships [][]byte
 
 	// Closed state
-	closed bool
+	closed   bool
+	dbClosed bool
 }
 
 func (m *Mojura[T]) init(relationships []string) (err error) {
@@ -161,9 +162,13 @@ func (m *Mojura[T]) closeResources() (err error) {
 		cErr = m.p.Close()
 	}
 
+	m.mux.Lock()
+	m.closed = true
+	m.dbClosed = true
 	if m.db != nil {
 		dbErr = m.db.Close()
 	}
+	m.mux.Unlock()
 
 	return stderrors.Join(cErr, dbErr)
 }
@@ -219,8 +224,17 @@ func (m *Mojura[T]) mirrorInitialization() (err error) {
 		return nil
 	}
 
-	if m.c, err = kiroku.NewConsumer(m.opts.Options, m.opts.Source, m.onImport); err != nil {
-		return fmt.Errorf("error initializing kiroku: %w", err)
+	var c *kiroku.Consumer
+	if c, err = kiroku.NewConsumer(m.opts.Options, m.opts.Source, m.onImport); err != nil {
+		if c != nil {
+			m.c = c
+		}
+
+		return fmt.Errorf("error initializing consumer: %w", err)
+	}
+
+	if c != nil {
+		m.c = c
 	}
 
 	return nil
@@ -427,7 +441,7 @@ func (m *Mojura[T]) importTransaction(ctx context.Context, fn func(*Transaction[
 	m.mux.RLock()
 	defer m.mux.RUnlock()
 
-	if m.closed {
+	if m.dbClosed {
 		return errors.ErrIsClosed
 	}
 
@@ -473,6 +487,10 @@ func (m *Mojura[T]) copyEntries(txn *Transaction[T]) (err error) {
 }
 
 func (m *Mojura[T]) reindex(txn *Transaction[T]) (err error) {
+	if err = txn.cc.isDone(); err != nil {
+		return err
+	}
+
 	if err = txn.txn.DeleteBucket(relationshipsBktKey); err != nil {
 		return err
 	}
@@ -770,6 +788,7 @@ func (m *Mojura[T]) Close() (err error) {
 	}
 
 	m.mux.Lock()
+	m.dbClosed = true
 	var dbErr error
 	if db != nil {
 		dbErr = db.Close()
