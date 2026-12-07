@@ -3,6 +3,7 @@ package mojura
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -109,6 +110,7 @@ func Test_Relationships_delta(t *testing.T) {
 		wantAdded   []string
 		wantRemoved []string
 		wantErr     error
+		wantErrSub  string
 	}
 
 	var tests = []testcase{
@@ -139,12 +141,13 @@ func Test_Relationships_delta(t *testing.T) {
 			wantRemoved: []string{"a"},
 		},
 		{
-			name:      "onAdd error",
-			newRel:    Relationship{"b", "c"},
-			oldRel:    Relationship{"a", "b"},
-			failAdd:   true,
-			wantAdded: []string{"c"},
-			wantErr:   addErr,
+			name:       "onAdd error",
+			newRel:     Relationship{"b", "c"},
+			oldRel:     Relationship{"a", "b"},
+			failAdd:    true,
+			wantAdded:  []string{"c"},
+			wantErr:    addErr,
+			wantErrSub: "error setting relationship <[b c]>",
 		},
 		{
 			name:        "onRemove error",
@@ -154,6 +157,7 @@ func Test_Relationships_delta(t *testing.T) {
 			wantAdded:   []string{"c"},
 			wantRemoved: []string{"a"},
 			wantErr:     removeErr,
+			wantErrSub:  "error unsetting relationship <[a b]>",
 		},
 	}
 
@@ -185,6 +189,10 @@ func Test_Relationships_delta(t *testing.T) {
 			err := tt.newRel.delta(tt.oldRel, onAdd, onRemove)
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("delta() error = %v, want %v", err, tt.wantErr)
+			}
+
+			if tt.wantErrSub != "" && !strings.Contains(err.Error(), tt.wantErrSub) {
+				t.Fatalf("delta() error = %q, want substring %q", err.Error(), tt.wantErrSub)
 			}
 
 			if !reflect.DeepEqual(added, tt.wantAdded) {

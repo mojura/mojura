@@ -6,11 +6,11 @@ import "encoding/json"
 type JSONEncoder struct{}
 
 // Marshal is an encoding helper method
-func (j *JSONEncoder) Marshal(value interface{}) (bs []byte, err error) {
+func (j *JSONEncoder) Marshal(value any) (bs []byte, err error) {
 	return json.Marshal(value)
 }
 
 // Unmarshal is a decoding helper method
-func (j *JSONEncoder) Unmarshal(bs []byte, val interface{}) (err error) {
+func (j *JSONEncoder) Unmarshal(bs []byte, val any) (err error) {
 	return json.Unmarshal(bs, val)
 }

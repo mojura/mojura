@@ -26,7 +26,7 @@ func (r Relationship) Has(relationshipID string) (has bool) {
 
 func (r Relationship) delta(old Relationship, onAdd, onRemove RelationshipFn) (err error) {
 	if err = r.addNew(old, onAdd); err != nil {
-		return fmt.Errorf("error setting relationship <%s>: %w", old, err)
+		return fmt.Errorf("error setting relationship <%s>: %w", r, err)
 	}
 
 	if err = r.removeOld(old, onRemove); err != nil {

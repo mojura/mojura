@@ -404,3 +404,50 @@ func Test_EncryptedJSONEncoder_Concurrent(t *testing.T) {
 
 	wg.Wait()
 }
+
+func Test_EncryptedJSONEncoder_CachedAndZeroValueFallback(t *testing.T) {
+	type payload struct {
+		Name string `json:"name"`
+	}
+
+	enc, err := NewEncryptedJSONEncoder("0123456789abcdef")
+	if err != nil {
+		t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
+	}
+
+	if enc.aead == nil {
+		t.Fatal("NewEncryptedJSONEncoder() did not cache AEAD")
+	}
+
+	zeroEnc := &EncryptedJSONEncoder{key: []byte("0123456789abcdef")}
+	var wg sync.WaitGroup
+	wg.Add(4)
+	for range 4 {
+		go func() {
+			defer wg.Done()
+			in := payload{Name: "fallback"}
+			bs, err := zeroEnc.Marshal(in)
+			if err != nil {
+				t.Errorf("Marshal() with zero-value AEAD failed: %v", err)
+				return
+			}
+
+			var out payload
+			if err := zeroEnc.Unmarshal(bs, &out); err != nil {
+				t.Errorf("Unmarshal() with zero-value AEAD failed: %v", err)
+				return
+			}
+
+			if out != in {
+				t.Errorf("Unmarshal() = %+v, want %+v", out, in)
+			}
+		}()
+	}
+
+	wg.Wait()
+
+	invalidZero := &EncryptedJSONEncoder{key: []byte("bad")}
+	if _, err := invalidZero.Marshal(payload{Name: "bad"}); err == nil {
+		t.Fatal("Marshal() with invalid key succeeded unexpectedly")
+	}
+}

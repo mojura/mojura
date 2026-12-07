@@ -23,12 +23,17 @@ func NewEncryptedJSONEncoder(key string) (out *EncryptedJSONEncoder, err error) 
 		// Convert the string key to a byte slice and assign it.
 		// AES requires raw bytes, so this conversion is expected and safe.
 		enc.key = []byte(key)
-		return &enc, nil
 	default:
 		// Reject invalid key lengths to prevent implicit resizing or insecure padding.
 		// Fail fast to avoid unpredictable encryption behavior.
 		return nil, fmt.Errorf("invalid AES key length, %d is not accepted: must be 16, 24, or 32 bytes", len(key))
 	}
+
+	if enc.aead, err = enc.getAEAD(); err != nil {
+		return nil, err
+	}
+
+	return &enc, nil
 }
 
 // EncryptedJSONEncoder encrypts JSON entry payloads using AES-GCM.
@@ -36,7 +41,8 @@ func NewEncryptedJSONEncoder(key string) (out *EncryptedJSONEncoder, err error) 
 type EncryptedJSONEncoder struct {
 	// key is the encryption and decryption key
 	// Must be 16, 24, or 32 bytes long for AES-128/192/256
-	key []byte
+	key  []byte
+	aead cipher.AEAD
 }
 
 // Marshal encodes value as JSON and prepends a random nonce to AES-GCM ciphertext.
@@ -77,24 +83,36 @@ func (e *EncryptedJSONEncoder) Unmarshal(bs []byte, val any) (err error) {
 	return nil
 }
 
-// encrypt encrypts the provided plaintext bytes using AES-GCM
-func (e *EncryptedJSONEncoder) encrypt(in []byte) (out []byte, err error) {
-	// Create a new AES block cipher using the provided key
-	var b cipher.Block
-	if b, err = aes.NewCipher(e.key); err != nil {
-		return nil, err
+func (e *EncryptedJSONEncoder) getAEAD() (aead cipher.AEAD, err error) {
+	if e.aead != nil {
+		return e.aead, nil
 	}
 
-	// Create a GCM AEAD cipher for authenticated encryption
-	var aead cipher.AEAD
+	// Create an AES block cipher using the provided key
+	var b cipher.Block
+	if b, err = aes.NewCipher(e.key); err != nil {
+		return nil, fmt.Errorf("create AES cipher: %w", err)
+	}
+
+	// Create a GCM AEAD cipher for authenticated encryption/decryption
 	if aead, err = cipher.NewGCM(b); err != nil {
+		return nil, fmt.Errorf("create GCM AEAD: %w", err)
+	}
+
+	return aead, nil
+}
+
+// encrypt encrypts the provided plaintext bytes using AES-GCM
+func (e *EncryptedJSONEncoder) encrypt(in []byte) (out []byte, err error) {
+	var aead cipher.AEAD
+	if aead, err = e.getAEAD(); err != nil {
 		return nil, err
 	}
 
 	// Generate a random nonce of the correct size for this AEAD instance
 	nonce := make([]byte, aead.NonceSize())
 	if _, err = io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("generate nonce: %w", err)
 	}
 
 	// Encrypt (Seal) the input data with AES-GCM
@@ -109,15 +127,8 @@ func (e *EncryptedJSONEncoder) encrypt(in []byte) (out []byte, err error) {
 
 // decrypt decrypts bytes produced by encrypt()
 func (e *EncryptedJSONEncoder) decrypt(in []byte) (out []byte, err error) {
-	// Create an AES block cipher using the same key used for encryption
-	var b cipher.Block
-	if b, err = aes.NewCipher(e.key); err != nil {
-		return nil, err
-	}
-
-	// Create a GCM AEAD cipher for authenticated decryption
 	var aead cipher.AEAD
-	if aead, err = cipher.NewGCM(b); err != nil {
+	if aead, err = e.getAEAD(); err != nil {
 		return nil, err
 	}
 

@@ -176,3 +176,73 @@ func Test_ContextContainer_CloseIdempotentAndConcurrent(t *testing.T) {
 		t.Fatal("Done() not closed after Close()")
 	}
 }
+
+func Test_ContextContainer_SetContextAndResetAfterDone(t *testing.T) {
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	cc := newContextContainer(ctx1)
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	cc.setContext(ctx2)
+
+	// Cancelling the superseded context must not close Done() or set Err().
+	cancel1()
+	time.Sleep(15 * time.Millisecond)
+
+	select {
+	case <-cc.Done():
+		t.Fatal("Done() closed when superseded context was cancelled")
+	default:
+	}
+
+	if err := cc.Err(); err != nil {
+		t.Fatalf("Err() = %v, want nil", err)
+	}
+
+	// Cancelling ctx2 must close Done() and set Err().
+	cancel2()
+
+	select {
+	case <-cc.Done():
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for Done() after setContext(ctx2) cancellation")
+	}
+
+	if !errors.Is(cc.Err(), context.Canceled) {
+		t.Fatalf("Err() = %v, want context.Canceled", cc.Err())
+	}
+
+	// Updating after Done() closed must reset Done(), Err(), and isDone().
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	if !cc.update(ctx3) {
+		t.Fatal("update(ctx3) = false, want true")
+	}
+
+	if err := cc.Err(); err != nil {
+		t.Fatalf("Err() after reset = %v, want nil", err)
+	}
+
+	if err := cc.isDone(); err != nil {
+		t.Fatalf("isDone() after reset = %v, want nil", err)
+	}
+
+	select {
+	case <-cc.Done():
+		t.Fatal("Done() still closed after update(ctx3)")
+	default:
+	}
+
+	// Close with active context must make isDone() return ErrContextCancelled.
+	cc.Close()
+	if !errors.Is(cc.isDone(), ErrContextCancelled) {
+		t.Fatalf("isDone() after Close() = %v, want ErrContextCancelled", cc.isDone())
+	}
+
+	// setContext after Close must be a no-op.
+	cc.setContext(context.Background())
+	if !errors.Is(cc.isDone(), ErrContextCancelled) {
+		t.Fatalf("isDone() after setContext on closed container = %v, want ErrContextCancelled", cc.isDone())
+	}
+
+	// Cancel ctx3 after Close to ensure no panic or state corruption.
+	cancel3()
+}
