@@ -23,7 +23,7 @@ func ComparisonWithRange(relationshipKey, rangeStart, rangeEnd string, compariso
 
 // LessThan constructs a ComparisonFilter matching IDs lexically less than lessThan.
 func LessThan(relationshipKey, lessThan string) (out *ComparisonFilter) {
-	fn := func(relationshipID string) (ok bool, err error) {
+	var fn ComparisonFn = func(relationshipID string) (ok bool, err error) {
 		// TODO: Find clean solution to break early without importing mojura.Break
 		return relationshipID < lessThan, nil
 	}
@@ -33,7 +33,7 @@ func LessThan(relationshipKey, lessThan string) (out *ComparisonFilter) {
 
 // LessThanOrEqualTo constructs a ComparisonFilter matching IDs lexically less than or equal to lessThanOrEqualTo.
 func LessThanOrEqualTo(relationshipKey, lessThanOrEqualTo string) (out *ComparisonFilter) {
-	fn := func(relationshipID string) (ok bool, err error) {
+	var fn ComparisonFn = func(relationshipID string) (ok bool, err error) {
 		return relationshipID <= lessThanOrEqualTo, nil
 	}
 
@@ -42,7 +42,7 @@ func LessThanOrEqualTo(relationshipKey, lessThanOrEqualTo string) (out *Comparis
 
 // GreaterThan constructs a ComparisonFilter matching IDs lexically greater than greaterThan.
 func GreaterThan(relationshipKey, greaterThan string) (out *ComparisonFilter) {
-	fn := func(relationshipID string) (ok bool, err error) {
+	var fn ComparisonFn = func(relationshipID string) (ok bool, err error) {
 		// TODO: Find clean solution to break early without importing mojura.Break
 		return relationshipID > greaterThan, nil
 	}
@@ -52,7 +52,7 @@ func GreaterThan(relationshipKey, greaterThan string) (out *ComparisonFilter) {
 
 // GreaterThanOrEqualTo constructs a ComparisonFilter matching IDs lexically greater than or equal to greaterThanOrEqualTo.
 func GreaterThanOrEqualTo(relationshipKey, greaterThanOrEqualTo string) (out *ComparisonFilter) {
-	fn := func(relationshipID string) (ok bool, err error) {
+	var fn ComparisonFn = func(relationshipID string) (ok bool, err error) {
 		return relationshipID >= greaterThanOrEqualTo, nil
 	}
 
@@ -68,12 +68,16 @@ func Range(relationshipKey, rangeStart, rangeEnd string) (out *ComparisonFilter)
 
 // ComparisonFilter selects IDs using a non-nil callback and optional lexical bounds.
 type ComparisonFilter struct {
+	// RelationshipKey names the index to target; an empty key targets entry IDs.
 	RelationshipKey string `json:"relationshipKey"`
+	// Comparison tests each candidate ID and is omitted from JSON.
 	// TODO: implement MQL here when available
 	Comparison ComparisonFn `json:"-"`
 
+	// RangeStart sets the optional inclusive lexical start bound; empty is unbounded.
 	RangeStart string `json:"rangeStart"`
-	RangeEnd   string `json:"rangeEnd"`
+	// RangeEnd sets the optional inclusive lexical end bound; empty is unbounded.
+	RangeEnd string `json:"rangeEnd"`
 }
 
 // ComparisonFn tests an indexed relationship ID (or an entry ID for an empty key).
