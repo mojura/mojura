@@ -1,8 +1,13 @@
-# Mojura
+# Mojura &emsp; [![GoDoc][GoDoc Badge]][GoDoc URL] [![Coverage][Coverage Badge]][Coverage URL] [![CI][CI Badge]][CI URL]
 
-<!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-5-orange.svg?style=flat-square)](#contributors-)
-<!-- ALL-CONTRIBUTORS-BADGE:END -->
+[GoDoc Badge]: https://pkg.go.dev/badge/github.com/mojura/mojura
+[GoDoc URL]: https://pkg.go.dev/github.com/mojura/mojura
+[Coverage Badge]: https://codecov.io/gh/mojura/mojura/branch/main/graph/badge.svg
+[Coverage URL]: https://codecov.io/gh/mojura/mojura
+[CI Badge]: https://github.com/mojura/mojura/actions/workflows/ci.yml/badge.svg
+[CI URL]: https://github.com/mojura/mojura/actions/workflows/ci.yml
+
+![Mojura billboard](billboard.webp)
 
 Mojura is a generic Go database library with filterable relationship indexes. It
 stores typed values in a transactional key/value backend, uses Bolt by default,
