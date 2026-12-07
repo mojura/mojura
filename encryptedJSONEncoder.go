@@ -27,7 +27,7 @@ func NewEncryptedJSONEncoder(key string) (out *EncryptedJSONEncoder, err error) 
 	default:
 		// Reject invalid key lengths to prevent implicit resizing or insecure padding.
 		// Fail fast to avoid unpredictable encryption behavior.
-		return &enc, fmt.Errorf("invalid AES key length, %d is not accepted: must be 16, 24, or 32 bytes", len(key))
+		return nil, fmt.Errorf("invalid AES key length, %d is not accepted: must be 16, 24, or 32 bytes", len(key))
 	}
 }
 
@@ -44,7 +44,7 @@ func (e *EncryptedJSONEncoder) Marshal(value any) (bs []byte, err error) {
 	// Marshal the Go value into JSON first
 	var marshalled []byte
 	if marshalled, err = json.Marshal(value); err != nil {
-		return
+		return nil, err
 	}
 
 	// Encrypt the JSON bytes and return them
@@ -52,8 +52,7 @@ func (e *EncryptedJSONEncoder) Marshal(value any) (bs []byte, err error) {
 }
 
 // Unmarshal decrypts bs and decodes JSON into val. If decryption fails, it accepts
-// valid plaintext JSON for compatibility. Inputs shorter than the nonce can
-// currently panic before fallback because decrypt does not check their length.
+// valid plaintext JSON for compatibility.
 func (e *EncryptedJSONEncoder) Unmarshal(bs []byte, val any) (err error) {
 	// Declare local vars for decrypted data and collected errors
 	var (
@@ -83,19 +82,19 @@ func (e *EncryptedJSONEncoder) encrypt(in []byte) (out []byte, err error) {
 	// Create a new AES block cipher using the provided key
 	var b cipher.Block
 	if b, err = aes.NewCipher(e.key); err != nil {
-		return
+		return nil, err
 	}
 
 	// Create a GCM AEAD cipher for authenticated encryption
 	var aead cipher.AEAD
 	if aead, err = cipher.NewGCM(b); err != nil {
-		return
+		return nil, err
 	}
 
 	// Generate a random nonce of the correct size for this AEAD instance
 	nonce := make([]byte, aead.NonceSize())
 	if _, err = io.ReadFull(rand.Reader, nonce); err != nil {
-		return
+		return nil, err
 	}
 
 	// Encrypt (Seal) the input data with AES-GCM
@@ -105,7 +104,7 @@ func (e *EncryptedJSONEncoder) encrypt(in []byte) (out []byte, err error) {
 	// Concatenate nonce and ciphertext into a single slice for storage
 	out = append(out, nonce...)
 	out = append(out, data...)
-	return
+	return out, nil
 }
 
 // decrypt decrypts bytes produced by encrypt()
@@ -124,6 +123,9 @@ func (e *EncryptedJSONEncoder) decrypt(in []byte) (out []byte, err error) {
 
 	// Split the input into nonce and ciphertext
 	split := aead.NonceSize()
+	if len(in) < split {
+		return nil, fmt.Errorf("ciphertext too short: %d bytes", len(in))
+	}
 
 	// Decrypt and verify the data using AES-GCM
 	// If authentication fails, an error is returned

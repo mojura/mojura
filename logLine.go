@@ -12,7 +12,7 @@ func makeLogLine(level, message string, args []any) (l logLine) {
 	l.level = level
 	l.message = message
 	l.args = args
-	return
+	return l
 }
 
 type logLine struct {
@@ -32,23 +32,31 @@ type logWriter interface {
 func (l *logLine) writePart(w logWriter, key, value string) (err error) {
 	if l.partsCount > 0 {
 		if err = w.WriteByte(' '); err != nil {
-			return
+			return err
 		}
 	}
 
 	part := fmt.Sprintf("%s=%s", key, value)
 	if _, err = w.WriteString(part); err != nil {
-		return
+		return err
 	}
 
 	l.partsCount++
-	return
+	return nil
 }
 
 func (l *logLine) write(w logWriter) (err error) {
-	l.writePart(w, "time", time.Now().UTC().Format(time.RFC3339))
-	l.writePart(w, "level", l.level)
-	l.writePart(w, "msg", fmt.Sprintf(`"%s"`, l.message))
+	if err = l.writePart(w, "time", time.Now().UTC().Format(time.RFC3339)); err != nil {
+		return err
+	}
+
+	if err = l.writePart(w, "level", l.level); err != nil {
+		return err
+	}
+
+	if err = l.writePart(w, "msg", fmt.Sprintf(`"%s"`, l.message)); err != nil {
+		return err
+	}
 
 	// structured fields
 	for i := 0; i+1 < len(l.args); i += 2 {
@@ -58,7 +66,9 @@ func (l *logLine) write(w logWriter) (err error) {
 		}
 
 		val := fmt.Sprint(l.args[i+1])
-		l.writePart(w, key, val)
+		if err = l.writePart(w, key, val); err != nil {
+			return err
+		}
 	}
 
 	return nil

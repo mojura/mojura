@@ -32,13 +32,13 @@ func (e *Entry) GetUpdatedAt() (updatedAt int64) {
 // the compiler. If this method was removed, the fear is that the prior use of the
 // unused method would still continue (since the interface would still technically match).
 func (e *Entry) GetRelationshipIDs() (deprecated string) {
-	return
+	return ""
 }
 
 // GetRelationships will get the associated relationships
 // Note: This will have to be replaced by the including entry if relationships are needed
 func (e *Entry) GetRelationships() (r Relationships) {
-	return
+	return nil
 }
 
 // SetID sets the entry ID.

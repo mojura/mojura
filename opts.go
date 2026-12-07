@@ -1,6 +1,7 @@
 package mojura
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/gdbu/errors"
@@ -15,8 +16,7 @@ const (
 	DefaultMaxBatchCalls = 1024
 	// DefaultMaxBatchDuration is the default maximum duration a batch will take to collect calls
 	DefaultMaxBatchDuration = time.Millisecond * 10
-	// DefaultRetryBatchFail is a declared retry default; Opts.fill does not apply it.
-	// Set Opts.RetryBatchFail explicitly to enable retries.
+	// DefaultRetryBatchFail is the default retry setting applied by MakeOpts.
 	DefaultRetryBatchFail = true
 	// DefaultIndexLength is the default index length
 	DefaultIndexLength = 8
@@ -36,12 +36,13 @@ var defaultOpts = Opts{
 	Encoder:     &JSONEncoder{},
 }
 
-// MakeOpts sets Name and Dir only. New or Validate fills the remaining defaults.
+// MakeOpts initializes Opts with Name, Dir, and defaults including RetryBatchFail.
 // Create dir before opening a database with the default backend.
 func MakeOpts(name, dir string) (o Opts) {
+	o = defaultOpts
 	o.Name = name
 	o.Dir = dir
-	return
+	return o
 }
 
 // Opts configures a Mojura instance. TOML tags do not provide a configuration loader.
@@ -56,7 +57,7 @@ type Opts struct {
 	// MaxBatchDuration is the flush timer; zero becomes 10 milliseconds.
 	MaxBatchDuration time.Duration `toml:"max_batch_duration"`
 
-	// RetryBatchFail retries earlier callbacks after a later callback fails; defaults to false.
+	// RetryBatchFail retries earlier callbacks after a later callback fails; MakeOpts sets it to true.
 	RetryBatchFail bool `toml:"retry_batch_fail"`
 	// IsMirror rejects public writes and consumes Source when one is configured.
 	IsMirror bool `toml:"is_mirror"`
@@ -77,9 +78,21 @@ type Opts struct {
 	Logger Logger
 }
 
-// Validate fills zero-value defaults and validates the embedded Kiroku options.
-// Name and Dir must be non-empty. It does not comprehensively validate numeric settings.
+// Validate fills zero-value defaults and validates numeric settings and embedded Kiroku options.
+// Name and Dir must be non-empty.
 func (o *Opts) Validate() (err error) {
+	if o.IndexLength < 0 {
+		return fmt.Errorf("invalid IndexLength %d: cannot be negative", o.IndexLength)
+	}
+
+	if o.MaxBatchCalls < 0 {
+		return fmt.Errorf("invalid MaxBatchCalls %d: cannot be negative", o.MaxBatchCalls)
+	}
+
+	if o.MaxBatchDuration < 0 {
+		return fmt.Errorf("invalid MaxBatchDuration %v: cannot be negative", o.MaxBatchDuration)
+	}
+
 	o.fill()
 	return o.Options.Validate()
 }

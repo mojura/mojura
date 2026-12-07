@@ -3,6 +3,8 @@ package mojura
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -204,4 +206,201 @@ func TestEncryptedJSONEncoder_TamperDetect(t *testing.T) {
 	if err := e.Unmarshal(ctTampered, &out); err == nil {
 		t.Fatal("Unmarshal() succeeded on tampered ciphertext; expected authentication failure")
 	}
+}
+
+func Test_EncryptedJSONEncoder_KeyValidation_ReturnsNil(t *testing.T) {
+	type testcase struct {
+		name string
+		key  string
+	}
+
+	var tests = []testcase{
+		{name: "empty", key: ""},
+		{name: "short", key: "short"},
+		{name: "length 15", key: "0123456789abcde"},
+		{name: "length 17", key: "0123456789abcdefg"},
+		{name: "length 23", key: "0123456789abcdefghijklm"},
+		{name: "length 25", key: "0123456789abcdefghijklmno"},
+		{name: "length 31", key: "0123456789abcdefghijklmnopqrstu"},
+		{name: "length 33", key: "0123456789abcdefghijklmnopqrstuvw"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			enc, err := NewEncryptedJSONEncoder(tt.key)
+			if err == nil {
+				t.Fatalf("NewEncryptedJSONEncoder(%d bytes) succeeded unexpectedly", len(tt.key))
+			}
+
+			if enc != nil {
+				t.Fatalf("NewEncryptedJSONEncoder(%d bytes) returned non-nil encoder on error: %v", len(tt.key), enc)
+			}
+		})
+	}
+}
+
+func Test_EncryptedJSONEncoder_ShortInputs(t *testing.T) {
+	type testcase struct {
+		name    string
+		input   string
+		target  func() any
+		wantErr bool
+	}
+
+	var tests = []testcase{
+		{
+			name:   "empty object",
+			input:  "{}",
+			target: func() any { return &map[string]any{} },
+		},
+		{
+			name:   "number",
+			input:  "1",
+			target: func() any { return new(int) },
+		},
+		{
+			name:   "null",
+			input:  "null",
+			target: func() any { return new(any) },
+		},
+		{
+			name:    "empty string",
+			input:   "",
+			target:  func() any { return new(map[string]any) },
+			wantErr: true,
+		},
+		{
+			name:    "abc",
+			input:   "abc",
+			target:  func() any { return new(map[string]any) },
+			wantErr: true,
+		},
+	}
+
+	enc, err := NewEncryptedJSONEncoder("0123456789abcdef")
+	if err != nil {
+		t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dst := tt.target()
+			err := enc.Unmarshal([]byte(tt.input), dst)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Unmarshal(%q) error = %v, wantErr = %v", tt.input, err, tt.wantErr)
+			}
+
+			if tt.wantErr && !strings.Contains(err.Error(), "ciphertext too short") {
+				t.Fatalf("Unmarshal(%q) error = %v, want ciphertext too short context", tt.input, err)
+			}
+		})
+	}
+}
+
+func Test_EncryptedJSONEncoder_MarshalError(t *testing.T) {
+	enc, err := NewEncryptedJSONEncoder("0123456789abcdef")
+	if err != nil {
+		t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
+	}
+
+	bs, err := enc.Marshal(make(chan int))
+	if err == nil {
+		t.Fatal("Marshal(chan int) succeeded unexpectedly")
+	}
+
+	if bs != nil {
+		t.Fatalf("Marshal(chan int) returned non-nil bytes: %v", bs)
+	}
+}
+
+func Test_EncryptedJSONEncoder_InvalidJSONFallback(t *testing.T) {
+	type testcase struct {
+		name      string
+		input     []byte
+		wantCrypt string
+	}
+
+	enc, err := NewEncryptedJSONEncoder("0123456789abcdef")
+	if err != nil {
+		t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
+	}
+
+	var tests = []testcase{
+		{
+			name:      "non-json >= 12 bytes",
+			input:     []byte("not valid ciphertext or json"),
+			wantCrypt: "cipher: message authentication failed",
+		},
+		{
+			name:      "non-json < 12 bytes",
+			input:     []byte("bad-json"),
+			wantCrypt: "ciphertext too short",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out map[string]any
+			err := enc.Unmarshal(tt.input, &out)
+			if err == nil {
+				t.Fatal("Unmarshal() succeeded unexpectedly")
+			}
+
+			msg := err.Error()
+			if !strings.Contains(msg, tt.wantCrypt) {
+				t.Fatalf("Unmarshal() error = %q, want substring %q", msg, tt.wantCrypt)
+			}
+
+			if !strings.Contains(msg, "invalid character") {
+				t.Fatalf("Unmarshal() error = %q, want json error", msg)
+			}
+		})
+	}
+}
+
+func Test_EncryptedJSONEncoder_Concurrent(t *testing.T) {
+	type payload struct {
+		Index int    `json:"index"`
+		Text  string `json:"text"`
+	}
+
+	enc, err := NewEncryptedJSONEncoder("0123456789abcdefghijklmnopqrstuv")
+	if err != nil {
+		t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
+	}
+
+	const (
+		goroutines = 12
+		iterations = 40
+	)
+
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+
+	for g := range goroutines {
+		go func(worker int) {
+			defer wg.Done()
+			for i := range iterations {
+				in := payload{Index: worker*1000 + i, Text: "concurrent"}
+				bs, err := enc.Marshal(in)
+				if err != nil {
+					t.Errorf("Marshal() failed: %v", err)
+					return
+				}
+
+				var out payload
+				if err := enc.Unmarshal(bs, &out); err != nil {
+					t.Errorf("Unmarshal() failed: %v", err)
+					return
+				}
+
+				if out != in {
+					t.Errorf("Unmarshal() = %+v, want %+v", out, in)
+					return
+				}
+			}
+		}(g)
+	}
+
+	wg.Wait()
 }
