@@ -1,7 +1,8 @@
 package mojura
 
-// Entry supplies the Value metadata methods and empty relationships.
-// Embed it by value in a concrete type and override GetRelationships for indexes.
+// Entry supplies the Value metadata methods and empty base relationships.
+// Embed it by value in a concrete type and declare indexes with `mojura:"rel:<bucket>"`
+// struct tags, by overriding GetRelationships, or by combining both in hybrid mode.
 type Entry struct {
 	// ID is the storage key, assigned by New or Put.
 	ID string `json:"id"`
@@ -35,8 +36,10 @@ func (e *Entry) GetRelationshipIDs() (deprecated string) {
 	return ""
 }
 
-// GetRelationships will get the associated relationships
-// Note: This will have to be replaced by the including entry if relationships are needed
+// GetRelationships returns empty base relationships for types that rely solely
+// on `mojura:"rel:<bucket>"` struct tags or have no indexed relationships.
+// Override it on the embedding type for zero-reflection or computed keys, or
+// to combine computed slots with struct-tagged fields in hybrid mode.
 func (e *Entry) GetRelationships() (r Relationships) {
 	return nil
 }

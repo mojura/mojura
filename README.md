@@ -61,17 +61,52 @@ history files. A nil `Source` does not configure a retained history backup. See
 
 ## The value and query model
 
-Embed `mojura.Entry` by value in a concrete type and pass its pointer type to `New`.
-Override `GetRelationships` with a fixed number of slots matching the relationship
-keys passed to the constructor, in the same order. This must work for a zero value,
-including when all relationship IDs are empty.
+Embed `mojura.Entry` by value in a concrete struct and pass its pointer type to
+`mojura.New`. Declare indexed relationships directly on exported fields with
+`mojura:"rel:<bucket>"` struct tags—`mojura.New` discovers the buckets
+automatically without duplicating bucket names in the constructor:
 
-This query fragment uses the `Record` type from [example_test.go](example_test.go):
+```go
+type UserID string
+
+type AuditMeta struct {
+	AuthorID string `mojura:"rel:authors" json:"authorID"`
+}
+
+type Message struct {
+	mojura.Entry
+	AuditMeta
+
+	OwnerID  UserID   `mojura:"rel:owners" json:"ownerID"`
+	OrgID    *string  `mojura:"rel:orgs" json:"orgID,omitempty"`
+	Tags     []string `mojura:"rel:tags" json:"tags,omitempty"`
+	Internal string   `mojura:"-" json:"internal,omitempty"`
+}
+
+db, err := mojura.New[*Message](opts)
+```
+
+Supported tagged field types are `string`, `*string`, `[]string`, defined `~string`
+types (including pointers and slices of them), and fields promoted from embedded
+structs. Use `mojura:"-"` to ignore a field explicitly. `mojura.New` compiles and
+validates the tag plan at startup, failing fast on unexported tagged fields, empty
+bucket names, unsupported field types, or malformed tags. Multiple fields may target
+the same bucket, and empty relationship IDs are skipped automatically.
+
+For zero-reflection extraction or computed relationship keys, override
+`GetRelationships` on your pointer type and pass the matching positional bucket
+names to `mojura.New(opts, ...)` (this must work on a zero value, including when
+all relationship IDs are empty). You can also combine both in hybrid mode:
+`GetRelationships` supplies the leading positional slots matching the explicit keys
+passed to `mojura.New`, and tag-discovered buckets are deduplicated and appended
+after them.
+
+Query indexed records with `mojura.NewFilteringOpts` and `filters`:
 
 ```go
 query := mojura.NewFilteringOpts(filters.Match("owners", "user_1"))
 var (
-	matches []*Record
+	matches []*Message
 	lastID  string
 	err     error
 )
