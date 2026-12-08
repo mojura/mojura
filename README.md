@@ -104,12 +104,13 @@ after them.
 Query indexed records with `mojura.NewFilteringOpts` and `filters`:
 
 ```go
-query := mojura.NewFilteringOpts(filters.Match("owners", "user_1"))
 var (
 	matches []*Message
 	lastID  string
 	err     error
 )
+
+query := mojura.NewFilteringOpts(filters.Match("owners", "user_1"))
 if matches, lastID, err = db.GetFiltered(query); err != nil {
 	return err
 }
