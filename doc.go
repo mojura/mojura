@@ -5,6 +5,6 @@
 // Embed Entry by value in a concrete type, implement GetRelationships with fixed
 // positional slots, and open the database with New using that type's pointer.
 // Create the data directory first and close each successfully opened database.
-// See the repository's docs/usage.md, docs/configuration.md, and docs/development.md
-// for query semantics, effective defaults, and known implementation limitations.
+// See the repository's docs/usage.md and docs/configuration.md for query
+// semantics, configuration defaults, and replication details.
 package mojura

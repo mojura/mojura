@@ -762,9 +762,8 @@ func (m *Mojura[T]) Reindex(ctx context.Context) (err error) {
 	})
 }
 
-// Close closes the Kiroku producer or consumer, then the backend.
-// It does not drain pending batches; callers must coordinate shutdown with work.
-// A second call returns ErrIsClosed.
+// Close cancels pending queued batches with ErrIsClosed, then closes the Kiroku
+// producer or consumer and the backend. A second call returns ErrIsClosed.
 func (m *Mojura[T]) Close() (err error) {
 	m.mux.Lock()
 	if m.closed {

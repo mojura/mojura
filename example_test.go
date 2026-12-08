@@ -94,6 +94,7 @@ func ExampleMojura_New() {
 	}
 
 	fmt.Printf("Created %s\n", created.ID)
+	// Output: Created 00000000
 }
 
 func ExampleMojura_Get() {
@@ -132,6 +133,7 @@ func ExampleMojura_Get() {
 	}
 
 	fmt.Printf("Read: %s\n", fetched.Message)
+	// Output: Read: Hello, Mojura!
 }
 
 func ExampleMojura_GetFiltered() {
@@ -170,6 +172,7 @@ func ExampleMojura_GetFiltered() {
 	}
 
 	fmt.Printf("Owner matches: %d\n", len(matches))
+	// Output: Owner matches: 1
 }
 
 func ExampleMojura_ForEach() {
@@ -207,6 +210,7 @@ func ExampleMojura_ForEach() {
 		fmt.Println(err)
 		return
 	}
+	// Output: Iterated 00000000: Hello, Mojura!
 }
 
 func ExampleMojura_Update() {
@@ -248,6 +252,7 @@ func ExampleMojura_Update() {
 	}
 
 	fmt.Printf("Updated: %s\n", updated.Message)
+	// Output: Updated: Updated message
 }
 
 func ExampleMojura_Put() {
@@ -287,6 +292,7 @@ func ExampleMojura_Put() {
 	}
 
 	fmt.Printf("Put: %s\n", replaced.Message)
+	// Output: Put: Replaced message
 }
 
 func ExampleMojura_Delete() {
@@ -325,6 +331,7 @@ func ExampleMojura_Delete() {
 	}
 
 	fmt.Printf("Deleted %s\n", deleted.ID)
+	// Output: Deleted 00000000
 }
 
 func ExampleMojura_Exists() {
@@ -363,4 +370,5 @@ func ExampleMojura_Exists() {
 	}
 
 	fmt.Printf("Exists: %t\n", exists)
+	// Output: Exists: true
 }

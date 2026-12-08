@@ -6,8 +6,7 @@ func Comparison(relationshipKey string, comparison ComparisonFn) (out *Compariso
 }
 
 // ComparisonWithRange adds inclusive lexical traversal bounds; empty endpoints
-// are unbounded. Current Mojura cursors have boundary-positioning defects, so use
-// Comparison with an explicit predicate when strict membership bounds are needed.
+// are unbounded. A nil comparison matches all IDs within the bounds.
 func ComparisonWithRange(relationshipKey, rangeStart, rangeEnd string, comparison ComparisonFn) (out *ComparisonFilter) {
 	if comparison == nil {
 		comparison = nopComparisonFn
@@ -60,13 +59,12 @@ func GreaterThanOrEqualTo(relationshipKey, greaterThanOrEqualTo string) (out *Co
 }
 
 // Range configures inclusive lexical bounds with an always-true predicate.
-// Current Mojura cursor boundary defects can return values outside these bounds;
-// use Comparison with an explicit predicate when strict bounds are required.
+// Empty endpoints are unbounded.
 func Range(relationshipKey, rangeStart, rangeEnd string) (out *ComparisonFilter) {
 	return ComparisonWithRange(relationshipKey, rangeStart, rangeEnd, nopComparisonFn)
 }
 
-// ComparisonFilter selects IDs using a non-nil callback and optional lexical bounds.
+// ComparisonFilter selects IDs using an optional callback and optional lexical bounds.
 type ComparisonFilter struct {
 	// RelationshipKey names the index to target; an empty key targets entry IDs.
 	RelationshipKey string `json:"relationshipKey"`
