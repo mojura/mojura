@@ -168,6 +168,14 @@ func (p *relationshipPlan) bind(allBuckets []string) (err error) {
 	return nil
 }
 
+func (p *relationshipPlan) extractWithBase(val any, base Relationships) (out Relationships) {
+	if len(base) == 0 {
+		return p.extract(val, nil)
+	}
+
+	return p.extract(val, cloneRelationships(base, p.numSlots))
+}
+
 func (p *relationshipPlan) extract(val any, dst Relationships) (out Relationships) {
 	if p == nil || len(p.fields) == 0 {
 		return dst

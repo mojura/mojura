@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -140,6 +141,57 @@ func getRelationshipsAsBytes(relationships []string) (out [][]byte) {
 	for _, relationship := range relationships {
 		rbs := []byte(relationship)
 		out = append(out, rbs)
+	}
+
+	return out
+}
+
+func resolveRelationships(baseLen int, explicit []string, plan *relationshipPlan) (merged []string, err error) {
+	if !plan.hasTags() {
+		if baseLen != len(explicit) {
+			return nil, ErrInvalidNumberOfRelationships
+		}
+
+		return explicit, nil
+	}
+
+	if baseLen > len(explicit) {
+		return nil, ErrInvalidNumberOfRelationships
+	}
+
+	tagBuckets := plan.buckets()
+	for i := baseLen; i < len(explicit); i++ {
+		if !slices.Contains(tagBuckets, explicit[i]) {
+			return nil, ErrInvalidNumberOfRelationships
+		}
+	}
+
+	merged = make([]string, len(explicit), len(explicit)+len(tagBuckets))
+	copy(merged, explicit)
+	for _, bucket := range tagBuckets {
+		if !slices.Contains(explicit, bucket) {
+			merged = append(merged, bucket)
+		}
+	}
+
+	return merged, nil
+}
+
+func cloneRelationships(base Relationships, minSlots int) (out Relationships) {
+	capLen := len(base)
+	if minSlots > capLen {
+		capLen = minSlots
+	}
+
+	out = make(Relationships, len(base), capLen)
+	for i, rel := range base {
+		if len(rel) == 0 {
+			continue
+		}
+
+		copied := make(Relationship, len(rel))
+		copy(copied, rel)
+		out[i] = copied
 	}
 
 	return out

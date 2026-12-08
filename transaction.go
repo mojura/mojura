@@ -473,7 +473,7 @@ func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (u
 	orig, err = t.get(entryID)
 	switch {
 	case err == nil:
-		relationships = orig.GetRelationships()
+		relationships = t.m.getRelationships(orig)
 	case errors.Is(err, ErrEntryNotFound) && allowInsert:
 	default:
 		return updated, err
@@ -492,7 +492,7 @@ func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (u
 	}
 
 	// Update relationships (if needed)
-	if err = t.updateRelationships(entryID, relationships, modified.GetRelationships()); err != nil {
+	if err = t.updateRelationships(entryID, relationships, t.m.getRelationships(modified)); err != nil {
 		return updated, fmt.Errorf("error updating relationships: %w", err)
 	}
 
@@ -539,7 +539,7 @@ func (t *Transaction[T]) delete(entryID []byte) (deleted T, err error) {
 		return deleted, fmt.Errorf("error removing entry <%s>: %w", entryID, err)
 	}
 
-	if err = t.unsetRelationships(val.GetRelationships(), entryID); err != nil {
+	if err = t.unsetRelationships(t.m.getRelationships(val), entryID); err != nil {
 		return deleted, fmt.Errorf("error unsetting relationships: %w", err)
 	}
 
@@ -641,7 +641,7 @@ func (t *Transaction[T]) processBlock(b kiroku.Block) (err error) {
 		}
 
 		if getErr == nil {
-			if err = t.unsetRelationships(val.GetRelationships(), a.Key); err != nil {
+			if err = t.unsetRelationships(t.m.getRelationships(val), a.Key); err != nil {
 				return fmt.Errorf("processBlock(): error unsetting relationships <%s>: %w", string(a.Key), err)
 			}
 		}
