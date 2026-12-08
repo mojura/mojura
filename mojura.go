@@ -28,13 +28,13 @@ var (
 	ErrEndOfEntries = errors.New("end of entries")
 	// ErrInvalidNumberOfRelationships reports a mismatch between constructor keys and zero-value relationship slots.
 	ErrInvalidNumberOfRelationships = errors.New("invalid number of relationships")
-	// ErrInvalidRelationshipTag is returned when a mojura struct tag uses an unknown directive or invalid options.
+	// ErrInvalidRelationshipTag is returned by New when a mojura struct tag uses an unsupported directive or extra options instead of "rel:<bucket>" or "-".
 	ErrInvalidRelationshipTag = errors.New("invalid relationship tag")
-	// ErrUnexportedRelationshipField is returned when an unexported struct field carries a mojura tag.
+	// ErrUnexportedRelationshipField is returned by New when an unexported struct field carries a mojura tag.
 	ErrUnexportedRelationshipField = errors.New("unexported field cannot have a mojura tag")
-	// ErrEmptyRelationshipBucket is returned when a rel directive specifies an empty bucket name.
+	// ErrEmptyRelationshipBucket is returned by New when a "rel:" struct tag specifies an empty or blank bucket name.
 	ErrEmptyRelationshipBucket = errors.New("relationship bucket name cannot be empty")
-	// ErrUnsupportedRelationshipFieldType is returned when a tagged field has an unsupported Go type.
+	// ErrUnsupportedRelationshipFieldType is returned by New when a "rel:<bucket>" tagged field is not a string, *string, []string, or defined ~string / slice variant.
 	ErrUnsupportedRelationshipFieldType = errors.New("unsupported relationship field type")
 	// ErrInvalidType is a legacy sentinel with no current return path.
 	ErrInvalidType = errors.New("invalid type encountered, please check generators")
@@ -62,11 +62,17 @@ var (
 	metaBktKey          = []byte("meta")
 )
 
-// New opens a database for T with positional and struct-tag relationship index keys.
-// It validates opts, compiles any mojura relationship tags, checks explicit relationship
-// slots against a fresh T, and merges tag-discovered buckets after explicit keys.
-// Prefer a concrete pointer type embedding Entry by value. Create opts.Dir before
-// calling New with the default backend. Close the database after successful use.
+// New opens a database for T with relationship index buckets discovered from
+// `mojura:"rel:<bucket>"` struct tags, passed explicitly in relationships, or
+// combined in hybrid mode.
+//
+// It validates opts and compiles any struct-tag relationship plan at startup,
+// failing fast on invalid tags or unsupported field types. When T implements
+// GetRelationships, its positional slots must match the leading explicit
+// relationships keys; tag-discovered buckets are deduplicated and appended
+// automatically after explicit keys. Prefer a concrete pointer type embedding
+// Entry by value, create opts.Dir before calling New with the default backend,
+// and close the database after successful use.
 func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error) {
 	if err = opts.Validate(); err != nil {
 		return nil, err

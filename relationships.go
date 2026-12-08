@@ -2,7 +2,9 @@ package mojura
 
 import "fmt"
 
-// Relationships contains one positional slot per key passed to New.
+// Relationships contains one positional slot per resolved relationship bucket,
+// ordered by explicit New keys followed by any auto-discovered `mojura:"rel:<bucket>"`
+// struct-tag buckets.
 type Relationships []Relationship
 
 // Append adds one relationship slot containing the supplied IDs, including an empty slot.
@@ -64,5 +66,5 @@ func (r Relationship) removeOld(old Relationship, onRemove RelationshipFn) (err 
 	return nil
 }
 
-// RelationshipFn is called for relationship comparison funcs
+// RelationshipFn handles a relationship ID during relationship delta updates.
 type RelationshipFn func(relationshipID []byte) error
