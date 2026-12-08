@@ -1,144 +1,128 @@
-# Options, storage, and replication
+# Configuration, storage, and replication
 
 Mojura is configured in Go through [Opts](../opts.go). TOML tags describe fields;
 this repository does not load TOML/JSON files, read environment variables, or parse
-command-line flags. Its defaults and validation depend on the versions in
-[go.mod](../go.mod), currently Kiroku v0.18.1, backend v0.2.1, and the Bolt adapter
-v0.2.1.
+command-line flags. Defaults and dependency behavior below match [go.mod](../go.mod):
+Kiroku v1.0.1, backend v0.2.1, and the Bolt adapter v0.2.1.
 
 ## Opening a database
 
-`MakeOpts(name, dir)` sets only the name and directory. `New[T](opts, keys...)`
-validates a copy of the options, fills defaults, checks the zero value's relationship
+`MakeOpts(name, dir)` sets `Name`, `Dir`, and Mojura defaults (including
+`RetryBatchFail: true`). `New[T](opts, keys...)` validates a copy of the options,
+fills any remaining zero-value defaults, checks the zero value's relationship
 count, opens the backend, creates buckets, and initializes history/replication.
-`opts.Validate()` can be called explicitly to fill and validate your own options.
+`opts.Validate()` can also be called explicitly before `New`.
 
-Both `Name` and `Dir` are required. Create the directory before `New`; the default
-Bolt backend opens the file before Kiroku initialization and does not create its
-parent directory. Relative paths are relative to the process working directory;
-Mojura does not change it. Use a separate directory for each primary/mirror instance.
-The [example tests](../example_test.go) use `os.MkdirTemp` and clean up after
-closing; persistent applications can use `os.MkdirAll` on their chosen data path.
+Both `Name` and `Dir` are required. Create `Dir` before calling `New`; the default
+Bolt backend opens the database file before Kiroku initialization and does not
+create its parent directory. Relative paths are resolved against the process
+working directory. Use a separate directory for each primary or mirror instance.
 
 `Namespace`, when non-empty, makes `FullName()` return `namespace_name`; otherwise
 it returns `Name`. That full name is used for database/history filenames and source
-prefixes. Use stable filesystem-safe names. Primary and mirror names/namespaces
-must match to select the same source history, but their local directories must differ.
+prefixes. Use stable, filesystem-safe names. Primary and mirror names/namespaces
+must match to share source history, while their local directories must differ.
 
-## Mojura options and effective defaults
+## Mojura options and defaults
 
-| Field | Default after validation | Behavior |
+| Field | Default | Behavior |
 | --- | --- | --- |
-| `IndexLength` | `8` when zero | Minimum decimal padding width for generated IDs. Not a maximum length. |
-| `MaxBatchCalls` | `1024` when zero | Size trigger for Mojura batches. Reaching it currently blocks the triggering caller; see known defects. |
-| `MaxBatchDuration` | `10 * time.Millisecond` when zero | Timer from the first queued call until a batch flush. |
-| `RetryBatchFail` | `false` for zero-value/`MakeOpts` options | Controls retry of earlier callbacks when a later callback fails. `DefaultRetryBatchFail` is declared true but is not applied by `fill`. Set the field explicitly if using retries. |
-| `IsMirror` | `false` | Selects a consumer instead of a producer and rejects public write operations. |
-| `IgnoreEmptyRelationshipKeys` | `false`, unused | Does not affect runtime behavior. Empty relationship IDs are always skipped. |
-| `Initializer` | `bolt.New()` | Implements `backend.Initializer`. Default adapter uses a one-second file-lock timeout and opens files with mode `0644`. |
-| `Encoder` | `&JSONEncoder{}` | Encodes/decodes entry payloads. Nil selects JSON; it does not return `ErrEmptyEncoder`. |
-| `Source` | `nil` | Optional `kiroku.Source` for exporting/importing history. A nil source does not configure a backup. |
-| `OnImport` | `nil` | Called with the Kiroku file type and an `action.Reader` after successful import into the backend. It cannot return an error. |
-| `Logger` | `NewLogger()` | Implements `Info`, `Warn`, and `Error` with printf-style arguments. The default serializes output through the standard logger. |
+| `IndexLength` | `8` when zero | Minimum decimal padding width for generated IDs (not a maximum length). Must be non-negative. |
+| `MaxBatchCalls` | `1024` when zero | Call count that triggers an immediate batch flush. Must be non-negative. |
+| `MaxBatchDuration` | `10 * time.Millisecond` when zero | Maximum time from the first queued call until a batch flushes. Must be non-negative. |
+| `RetryBatchFail` | `true` via `MakeOpts` (`false` for zero-value `Opts{}`) | Retries earlier callbacks in a batch when a later callback fails. |
+| `IsMirror` | `false` | Runs a Kiroku consumer instead of a producer and rejects public write operations. |
+| `IgnoreEmptyRelationshipKeys` | `false` (unused) | Legacy field; empty relationship IDs are always skipped. |
+| `Initializer` | `bolt.New()` | Implements `backend.Initializer`. The default Bolt adapter uses a 1-second file-lock timeout and file mode `0644`. |
+| `Encoder` | `&JSONEncoder{}` | Encodes and decodes entry payloads. Nil selects `JSONEncoder`. |
+| `Source` | `nil` | Optional `kiroku.Source` for exporting/importing history. A nil source does not configure a retained backup. |
+| `OnImport` | `nil` | Called with the Kiroku file type and an `*action.Reader` after a successful import into the backend. |
+| `Logger` | `NewLogger()` | Structured logger implementing `Info`, `Warn`, and `Error` with `(msg string, args ...any)` key/value pairs. |
 
-`Validate` fills zero values and delegates required-field validation to Kiroku.
-It does not comprehensively validate negative batch sizes, durations, index widths,
-or relationship schemas. Supply positive sizes/durations and valid relationship
-slots. Mojura overwrites the embedded Kiroku `OnLog` and `OnError` callbacks to route
-through `Logger`.
+`Validate` rejects negative `IndexLength`, `MaxBatchCalls`, and `MaxBatchDuration`,
+fills zero-value defaults, and delegates required-field validation to Kiroku.
 
 ## Embedded Kiroku options
 
-`Opts` embeds `kiroku.Options`; set promoted fields after constructing `Opts` or
+`Opts` embeds `kiroku.Options`; set promoted fields after calling `MakeOpts` or
 provide `Options: kiroku.Options{...}` in a composite literal. Promoted fields such
 as `Name` cannot be keyed directly in an `Opts{...}` literal.
 
-These behaviors were checked against the pinned dependency's executable code,
-including cases where its comments are stale:
-
-| Field | Default / current use in Kiroku v0.18.1 |
+| Field | Default / behavior in Kiroku v1.0.1 |
 | --- | --- |
 | `Name`, `Dir`, `Namespace` | Required name/directory and optional namespace, as described above. |
-| `OnLog`, `OnError` | Replaced by Mojura's logger forwarding. |
+| `OnLog`, `OnError` | Optional Kiroku log/error callbacks; defaulted if unset. |
 | `OnResume` | Optional consumer callback; invoked asynchronously on recovery after an error. |
-| `Debugging` | False; enables additional Kiroku diagnostics. |
-| `AvoidExportOnClose` | False; when true, the producer skips processing remaining export files during close. |
-| `AvoidProcessOnClose` | Declared but not consulted by the pinned dependency. Its TOML tag is `avoid_merge_on_close`; do not infer behavior from the field/tag name. |
-| `ConsumerFileLimit` | Non-positive values become `1000`. Consumer queue capacity setting. |
-| `ConsumerConcurrencyCount` | Non-positive values become `1`. Consumer scanning concurrency. |
-| `ConsumerGetNextListSize` | Non-positive values become three times `ConsumerFileLimit`. |
-| `BatchDuration` | Zero becomes `10 * time.Second`. Kiroku's own batch setting; Mojura writes through Kiroku `Transaction`, so this does not tune `Mojura.Batch`. |
-| `EndOfResultsDelay` | Zero becomes `10 * time.Second`. Consumer delay after exhausting source results. |
-| `ErrorDelay` | Zero becomes `30 * time.Second`. Consumer retry delay after errors. |
-| `RangeStart` | Zero by default; initializes the consumer history timestamp lower bound. Does not filter entry creation times. |
-| `RangeEnd` | Zero means unbounded. The consumer checks source file timestamps and latest snapshots against this upper bound, despite a stale placeholder comment in the dependency. |
-
-Inspect dependency code locally when upgrading it:
-
-```sh
-go list -m -f '{{.Dir}}' github.com/mojura/kiroku
-go doc github.com/mojura/kiroku.Options
-go doc github.com/mojura/backend
-```
+| `Debugging` | `false`; enables additional Kiroku diagnostics. |
+| `AvoidExportOnClose` | `false`; when true, the producer skips processing remaining export files during close. |
+| `AvoidProcessOnClose` | Declared with TOML tag `avoid_merge_on_close`; not consulted by the pinned Kiroku version. |
+| `ConsumerFileLimit` | `1000` when non-positive. Consumer queue capacity setting. |
+| `ConsumerConcurrencyCount` | `1` when non-positive. Consumer scanning concurrency. |
+| `ConsumerGetNextListSize` | `3 * ConsumerFileLimit` when non-positive. |
+| `BatchDuration` | `10 * time.Second` when zero. Kiroku's internal batch setting (separate from `Mojura.Batch`). |
+| `EndOfResultsDelay` | `10 * time.Second` when zero. Consumer delay after exhausting source results. |
+| `ErrorDelay` | `30 * time.Second` when zero. Consumer retry delay after errors. |
+| `RangeStart` | Zero by default; initializes the consumer history timestamp lower bound (does not filter entry `CreatedAt`). |
+| `RangeEnd` | Zero means unbounded; upper bound for consumer history sync timestamps. |
 
 ## Backend and files
 
 The default backend is `github.com/mojura-backends/bolt`, using
-`github.com/gdbu/bolt` v1.4.0. A replacement must implement the interfaces in
+`github.com/gdbu/bolt` v1.4.0. A custom backend must implement the interfaces in
 `github.com/mojura/backend`: initialization, read/write transactions, nested
-buckets, byte-key CRUD, and ordered cursors. A generic key/value API alone is not
-enough. Mojura relies on transactional rollback, lexically ordered keys, forward
-seek behavior, and storing relationship entry keys with nil values.
+buckets, byte-key CRUD, and ordered cursors. Mojura relies on transactional
+rollback, lexically ordered keys, forward seek behavior, and storing relationship
+entry keys with nil values.
 
-For full name `messages`, typical local files are:
+For full name `messages`, local files in `Dir` are:
 
 | Path relative to `Dir` | Purpose |
 | --- | --- |
-| `messages.bdb` | Backend database, including encoded entries, relationship indexes, and next-ID metadata. Custom initializers still receive this filename. |
+| `messages.bdb` | Backend database containing encoded entries, relationship indexes, and next-ID metadata. Custom initializers receive this filename. |
 | `messages.kir` | Kiroku mapped metadata. |
 | `messages.<timestamp>.<type>.kir` | Kiroku temporary, chunk, or snapshot files during processing. |
 
 Backend buckets are `entries`, `relationships`, `meta`, and `lookups`. Relationship
 memberships are stored as nested `relationships / key / relationshipID / entryID`
-keys. `meta/value` holds JSON with `currentIndex`. `lookups` is created/reset but
-has no active lookup API in this checkout.
+keys. `meta/value` holds JSON with `currentIndex`. `lookups` is initialized for
+compatibility and is not used by query code.
 
-Without a source, the producer still runs and writes local history files, but
-processed chunks/snapshots can be removed without export. Do not treat these files
-as a retained backup. Configure a source for retained/exported history and verify
-recovery with disposable data.
+Without a `Source`, the producer still writes local history files, but processed
+chunks/snapshots can be removed without export. Do not treat local working files as
+a retained backup; configure a `Source` for exported history.
 
 ## Encoders
 
 `JSONEncoder` delegates to `encoding/json`. A custom [Encoder](../encoder.go) must
-marshal values and decode through the destination passed by Mojura, including a
-pointer to a generic pointer value. Only entry payloads use this encoder; IDs,
-relationship indexes, and database/history metadata do not.
+marshal values and decode into the destination passed by Mojura, including a pointer
+to a generic pointer value. Only entry payloads use the encoder; entry IDs,
+relationship indexes, and database/history metadata are not encoded by it.
 
-`NewEncryptedJSONEncoder(key)` returns a pointer and accepts a string containing
-exactly 16, 24, or 32 raw key bytes. It does not decode hexadecimal/base64 text or
-derive a key from a password. `Marshal` JSON-encodes the value and uses AES-GCM with
-a random nonce prepended to ciphertext and its authentication tag.
+`NewEncryptedJSONEncoder(key)` returns an `*EncryptedJSONEncoder` and requires a
+string containing exactly 16, 24, or 32 raw key bytes (for AES-128, AES-192, or
+AES-256). It does not decode hex/base64 or derive a key from a password. `Marshal`
+JSON-encodes the value and uses AES-GCM with a random nonce prepended to the
+ciphertext and authentication tag.
 
-`Unmarshal` tries decryption, then falls back to interpreting the input as plaintext
-JSON if decryption fails. Valid plaintext is therefore accepted; this is not a
-strict encrypted-input policy. Inputs shorter than the nonce currently can panic
-before fallback. See [known defects](development.md#known-defects-and-limitations).
+`Unmarshal` attempts AES-GCM decryption first and falls back to decoding plaintext
+JSON if decryption fails (including inputs shorter than the nonce). This supports
+migrating existing plaintext databases, but means `Unmarshal` does not enforce an
+encrypted-only read policy.
 
-Set `opts.Encoder` before `New` and keep it compatible with all stored/source
-payloads. Switching encoders does not rewrite existing entries, rotate keys, or
-encrypt index keys and metadata. Snapshot copies existing encoded bytes. When using
-the encrypted encoder, the application owns key provisioning and retention.
+Set `opts.Encoder` before `New` and keep it compatible with all stored and source
+payloads. Switching encoders does not rewrite existing entries or rotate keys, and
+`Snapshot` copies existing encoded bytes as-is. The application owns key
+provisioning and retention.
 
-## History, imports, and mirrors
+## History, snapshots, and mirrors
 
-A primary (`IsMirror: false`) with a non-nil source first runs a one-shot Kiroku
-consumer, then starts a producer. With nil source it starts the producer directly.
-If Kiroku has no processed-history timestamp but the database already has entries,
-Mojura writes a history dump from those entries and updates its next-ID metadata.
+A primary (`IsMirror: false`) with a non-nil `Source` first runs a one-shot Kiroku
+consumer to catch up from existing history, then starts a producer. With a nil
+source it starts the producer directly. If Kiroku has no processed-history
+timestamp yet but the database already has entries, Mojura dumps those entries into
+history and updates its next-ID metadata.
 
-A filesystem source can be configured with this setup fragment; handle the returned
-error before opening Mojura:
+Configuring a filesystem source:
 
 ```go
 var err error
@@ -146,42 +130,44 @@ opts := mojura.MakeOpts("messages", localDir)
 opts.Source, err = kiroku.NewIOSource(archiveDir)
 ```
 
-`kiroku.NewIOSource(archiveDir)` creates `archiveDir/source`. Exported history is
-grouped under `source/<FullName>/`; latest-snapshot pointers use
-`source/_latestSnapshots/`. The archive directory and each instance's local data
-directory serve different purposes. A custom source implements `kiroku.Source`.
-Mojura does not call a source-specific `Close` method, so the application owns any
-resources that source implementations acquire.
+`kiroku.NewIOSource(archiveDir)` stores exported history under
+`archiveDir/source/<FullName>/` and latest-snapshot pointers under
+`archiveDir/source/_latestSnapshots/`. Keep the archive directory separate from
+each instance's local `Dir`. Custom sources implement `kiroku.Source`; Mojura does
+not close a source, so the application owns any resources it acquires.
 
-A mirror (`IsMirror: true`) with a source starts a continuing consumer. Without a
-source, it still opens successfully and serves existing data without synchronizing.
-Read operations are available, but `New`, `Put`, `Update`, `Delete`, `Transaction`,
+A mirror (`IsMirror: true`) with a `Source` starts a continuing consumer. Without a
+source, it opens and serves existing local data without synchronizing. Read
+operations work on mirrors, while `New`, `Put`, `Update`, `Delete`, `Transaction`,
 `Batch`, `Snapshot`, and `Reindex` return `ErrMirrorCannotPerformWriteActions`.
-Mirror construction still opens a writable backend and initializes buckets; this
-mode is not the same as opening the Bolt file read-only.
+Opening a mirror still opens a writable backend and initializes buckets (it is not
+a read-only Bolt open).
 
-`Snapshot(ctx)` records currently stored entry bytes in a Kiroku snapshot; export
-is handled by Kiroku. It does not return a backup filename or guarantee that the
-source export has completed when it returns. `Reindex(ctx)` rebuilds local
-relationships and does not create a snapshot.
+`Snapshot(ctx)` writes currently stored entry bytes to a Kiroku snapshot on a
+primary; export to `Source` is handled by Kiroku and may complete after `Snapshot`
+returns. `Reindex(ctx)` rebuilds local relationship indexes and does not create a
+snapshot.
 
-`action.Reader.ForEach` decodes history actions for `OnImport`. Action values are
-encoded payload bytes, so decoding them must use the matching encoder. The
-callback runs after the backend import commits; it cannot roll back that import.
-Consume its reader during the callback rather than retaining it. Write/delete
-actions are replayed; comment and other unhandled action types have no replay effect.
+During history import:
+- Snapshot imports purge and recreate `entries`, `relationships`, `meta`, and
+  `lookups` before replaying snapshot blocks.
+- Write replay decodes and stores each entry, updates relationship indexes, advances
+  next-ID metadata for numeric IDs, and refreshes `UpdatedAt`.
+- Delete replay removes the entry and unsets its relationship memberships.
+- `OnImport` runs after the backend import commits and cannot roll it back; consume
+  its `*action.Reader` during the callback rather than retaining it. Action values
+  are encoded payload bytes and must be decoded with the matching encoder.
 
-Current replication defects matter for recovery: snapshot import preserves existing
-entry rows, delete replay leaves relationship memberships behind, and write replay
-refreshes `UpdatedAt`. Shutdown closes the backend before the producer/consumer.
-Read [the source-linked limitations](development.md#known-defects-and-limitations)
-before depending on exact snapshot replacement or mirror consistency.
+Backend and Kiroku history commits are separate operations and are not crash-atomic
+together.
 
 ## Lifecycle
 
-Close each database after its callers finish and check the returned error. A second
-`Close` returns `ErrIsClosed`. Wrappers do not own their
-database. Constructor failures do not consistently release resources acquired
-before the failure, and `Close` does not drain pending batches. Coordinate shutdown
-with transactions, batches, maintenance, and import work; the current implementation
-does not guarantee safe concurrent shutdown for every path.
+If `New` fails after opening resources, it closes any acquired batcher, Kiroku
+producer/consumer, and backend and joins any cleanup errors with the primary error.
+
+Close every successfully opened database after callers finish and check the
+returned error. `Close` marks the database closed, cancels pending queued batch
+calls with `ErrIsClosed`, closes the Kiroku producer or consumer, and then closes
+the backend. A second `Close` returns `ErrIsClosed`. Wrappers do not own their
+database's lifetime.

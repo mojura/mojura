@@ -14,81 +14,64 @@ stores typed values in a transactional key/value backend, uses Bolt by default,
 and integrates Kiroku for history, snapshots, and replication. Relationships are
 application-defined secondary indexes, including many-to-many memberships.
 
-## Start here
+## Documentation
 
 - [Usage](docs/usage.md): value types, relationships, CRUD, filtering, pagination,
-  transactions, and wrappers.
-- [Configuration](docs/configuration.md): actual defaults, backend requirements,
-  encoders, storage files, history, and mirrors.
-- [Development](docs/development.md): source map, verification, and known defects.
+  transactions, batching, and wrappers.
+- [Configuration](docs/configuration.md): options and defaults, backend requirements,
+  encoders, storage files, history, snapshots, and mirrors.
 - [AGENTS.md](AGENTS.md): repository instructions for coding agents.
 - [STYLEGUIDE.md](STYLEGUIDE.md): coding conventions for contributors and agents.
 
-This checkout is a library, with no server, plugin system, CLI, or configuration-file
+Mojura is a library, with no server, plugin system, CLI, or configuration-file
 loader. It does not implement SQL joins, foreign-key enforcement, or cascading deletes.
 
 ## Requirements and installation
 
-Use Go 1.25.0 or newer, as declared in [go.mod](go.mod). In an application with its
+Use Go 1.27.3 or newer, as declared in [go.mod](go.mod). In an application with its
 own Go module:
 
 ```sh
 go get github.com/mojura/mojura
 ```
 
-Use `github.com/mojura/mojura` for the database and
-`github.com/mojura/mojura/filters` for filter constructors. The checked-in example
-uses this module directly and needs no additional `go get` command.
+Import `github.com/mojura/mojura` for the database and
+`github.com/mojura/mojura/filters` for filter constructors.
 
-## Run the example
+## Examples
 
-From this repository's root:
+Runnable `godoc` examples live in [example_test.go](example_test.go) and cover
+opening a database, creating, reading, filtering, iterating, updating, replacing,
+deleting, and checking records. Run them from the repository root:
 
 ```sh
-go test -run Example .
+go test -v -run Example .
 ```
 
-You can also browse the `godoc` examples with `go doc` or by viewing
-[example_test.go](example_test.go). They demonstrate creating, reading,
-filtering, updating, replacing, iterating, deleting, and checking records, as
-well as close/error handling. Each example creates a fresh temporary directory
-and removes it after closing. No external service or configuration file is
-needed.
+Each example creates a fresh temporary directory and removes it after closing.
 
-Expected application output:
-
-```text
-Created 00000000
-Read: Hello, Mojura!
-Owner matches: 1
-Updated: Updated message
-Put: Replaced message
-Iterated 00000000: Replaced message
-Exists after delete: false
-```
-
-For persistent storage, create a directory and pass it to
-`mojura.MakeOpts("messages", dir)`, then call
-`mojura.New[*record](opts, "owners", "tags")`. `MakeOpts` takes name first, directory
-second; `New` fills defaults. Close every successfully opened database and handle
-its close error. The default backend opens `<dir>/messages.bdb`; Kiroku also creates
-metadata and working history files. A nil `Source` does not configure a retained
-history backup. See [storage configuration](docs/configuration.md#backend-and-files).
+For persistent storage, create the directory first and pass it to
+`mojura.MakeOpts("messages", dir)`, then open the database with
+`mojura.New[*Record](opts, "owners", "tags")`. `MakeOpts` takes name first and
+directory second, and applies defaults including `RetryBatchFail: true`. Close
+every successfully opened database and check the returned error. The default
+backend opens `<dir>/messages.bdb`; Kiroku also creates metadata and working
+history files. A nil `Source` does not configure a retained history backup. See
+[storage configuration](docs/configuration.md#backend-and-files).
 
 ## The value and query model
 
 Embed `mojura.Entry` by value in a concrete type and pass its pointer type to `New`.
 Override `GetRelationships` with a fixed number of slots matching the relationship
 keys passed to the constructor, in the same order. This must work for a zero value,
-including when all relationship IDs are empty. The example maps its `OwnerID` to
-`owners` and its `Tags` to `tags`.
+including when all relationship IDs are empty.
 
-This query fragment uses the example's opened database and record type:
+This query fragment uses the `Record` type from [example_test.go](example_test.go):
 
 ```go
 query := mojura.NewFilteringOpts(filters.Match("owners", "user_1"))
 var (
-	matches []*record
+	matches []*Record
 	lastID  string
 	err     error
 )
@@ -97,41 +80,31 @@ if matches, lastID, err = db.GetFiltered(query); err != nil {
 }
 ```
 
-`NewFilteringOpts` defaults to unlimited collection. A zero-value `FilteringOpts`
-sets `Limit` to zero and collects nothing. Multiple filters intersect, with the
-first controlling traversal. Comparisons use string ordering; entries can repeat
-when traversing multiple relationship memberships. `Put` is an upsert; `Update`
-requires an existing entry. See [the usage guide](docs/usage.md) for complete contracts.
+`NewFilteringOpts` defaults to unlimited collection (`Limit: -1`). A zero-value
+`FilteringOpts` sets `Limit` to zero and collects nothing. Multiple filters
+intersect, with the first controlling traversal order. Comparisons use lexicographic
+string ordering; entries can repeat when traversing multiple relationship
+memberships. `Put` is an upsert; `Update` requires an existing entry. See
+[the usage guide](docs/usage.md) for complete contracts.
 
-## Current limitations
+## Development
 
-Read [known defects](docs/development.md#known-defects-and-limitations) before using
-batching, advanced pagination/ranges, encrypted decoding, or mirror recovery.
-Confirmed issues include a batch size-triggered hang, unfiltered continuation-token
-failures, range-boundary errors, and short-input panics in the encrypted encoder.
-Inverse-filter behavior also depends on filter position for multi-valued or absent
-memberships. Snapshot/delete replay and resource cleanup have additional gaps
-identified in source review. These are documented existing behaviors, not guarantees
-that those features work in every case.
-
-## Development checks
-
-From the repository root:
+Run the standard checks from the repository root (matching
+[.github/workflows/ci.yml](.github/workflows/ci.yml)):
 
 ```sh
-go test ./...
+gofmt -l .
 go vet ./...
-go build ./...
+go test -count=1 ./...
+go test -count=1 -race ./action ./filters
 ```
 
-Run `gofmt -w` on changed Go files and `go test -race ./...` for concurrency or
-lifecycle changes. The pinned Bolt dependency currently aborts the race check with
-`checkptr` on the audited macOS arm64 toolchain. See the
-[development guide](docs/development.md#verification) for details and restricted
-cache commands. Tests share `./test_data`; do not store real data there or run
-separate test processes concurrently in this checkout.
+Root package tests currently abort under `-race` due to a `checkptr` failure in
+the pinned `github.com/gdbu/bolt@v1.4.0/freelist.go:204`, so CI runs `-race` on
+`./action` and `./filters`. Some legacy root tests share `./test_data`; do not
+store real data there or run separate test processes concurrently in this checkout.
 
-Contributions use [PULL_REQUEST_TEMPLATE.md](PULL_REQUEST_TEMPLATE.md).
+Pull requests use [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md).
 Mojura is distributed under the [MIT license](LICENCE).
 
 ## Contributors ✨
