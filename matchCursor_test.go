@@ -2,7 +2,7 @@ package mojura
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -711,7 +711,7 @@ func Test_matchCursor_EdgeCases(t *testing.T) {
 		)
 
 		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
-			if _, err = newMatchCursor(txn, filters.Match("missing", "user_0")); !stderrors.Is(err, ErrRelationshipNotFound) {
+			if _, err = newMatchCursor(txn, filters.Match("missing", "user_0")); !errors.Is(err, ErrRelationshipNotFound) {
 				t.Fatalf("newMatchCursor(missing) = %v, want ErrRelationshipNotFound", err)
 			}
 

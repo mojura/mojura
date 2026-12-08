@@ -2,11 +2,10 @@ package mojura
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"reflect"
 	"testing"
 
-	"github.com/gdbu/errors"
 	"github.com/mojura/mojura/filters"
 )
 
@@ -123,70 +122,70 @@ func makeCanceledTxn(txn *Transaction[*testStruct]) (out *Transaction[*testStruc
 
 func assertFilterCursorCanceled(t *testing.T, name string, fc filterCursor) {
 	t.Helper()
-	if _, err := fc.First(); !stderrors.Is(err, context.Canceled) {
+	if _, err := fc.First(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%s.First() err = %v, want context.Canceled", name, err)
 	}
 
-	if _, err := fc.Last(); !stderrors.Is(err, context.Canceled) {
+	if _, err := fc.Last(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%s.Last() err = %v, want context.Canceled", name, err)
 	}
 
-	if _, err := fc.Next(); !stderrors.Is(err, context.Canceled) {
+	if _, err := fc.Next(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%s.Next() err = %v, want context.Canceled", name, err)
 	}
 
-	if _, err := fc.Prev(); !stderrors.Is(err, context.Canceled) {
+	if _, err := fc.Prev(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%s.Prev() err = %v, want context.Canceled", name, err)
 	}
 
-	if _, err := fc.SeekForward([]byte("user_1"), []byte("00000000")); !stderrors.Is(err, context.Canceled) {
+	if _, err := fc.SeekForward([]byte("user_1"), []byte("00000000")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%s.SeekForward() err = %v, want context.Canceled", name, err)
 	}
 
-	if _, err := fc.SeekReverse([]byte("user_1"), []byte("00000000")); !stderrors.Is(err, context.Canceled) {
+	if _, err := fc.SeekReverse([]byte("user_1"), []byte("00000000")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%s.SeekReverse() err = %v, want context.Canceled", name, err)
 	}
 
-	if _, err := fc.HasForward([]byte("00000000")); !stderrors.Is(err, context.Canceled) {
+	if _, err := fc.HasForward([]byte("00000000")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%s.HasForward() err = %v, want context.Canceled", name, err)
 	}
 
-	if _, err := fc.HasReverse([]byte("00000000")); !stderrors.Is(err, context.Canceled) {
+	if _, err := fc.HasReverse([]byte("00000000")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%s.HasReverse() err = %v, want context.Canceled", name, err)
 	}
 }
 
 func assertMultiIDCursorCanceled(t *testing.T, mid *multiIDCursor[*testStruct]) {
 	t.Helper()
-	if _, err := mid.First(); !stderrors.Is(err, context.Canceled) {
+	if _, err := mid.First(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("multiIDCursor.First() err = %v, want context.Canceled", err)
 	}
 
-	if _, err := mid.Last(); !stderrors.Is(err, context.Canceled) {
+	if _, err := mid.Last(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("multiIDCursor.Last() err = %v, want context.Canceled", err)
 	}
 
-	if _, err := mid.Next(); !stderrors.Is(err, context.Canceled) {
+	if _, err := mid.Next(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("multiIDCursor.Next() err = %v, want context.Canceled", err)
 	}
 
-	if _, err := mid.Prev(); !stderrors.Is(err, context.Canceled) {
+	if _, err := mid.Prev(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("multiIDCursor.Prev() err = %v, want context.Canceled", err)
 	}
 
-	if _, err := mid.Seek("00000000"); !stderrors.Is(err, context.Canceled) {
+	if _, err := mid.Seek("00000000"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("multiIDCursor.Seek() err = %v, want context.Canceled", err)
 	}
 
-	if _, err := mid.SeekReverse("00000000"); !stderrors.Is(err, context.Canceled) {
+	if _, err := mid.SeekReverse("00000000"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("multiIDCursor.SeekReverse() err = %v, want context.Canceled", err)
 	}
 
-	if _, err := mid.HasForward("00000000"); !stderrors.Is(err, context.Canceled) {
+	if _, err := mid.HasForward("00000000"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("multiIDCursor.HasForward() err = %v, want context.Canceled", err)
 	}
 
-	if _, err := mid.HasReverse("00000000"); !stderrors.Is(err, context.Canceled) {
+	if _, err := mid.HasReverse("00000000"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("multiIDCursor.HasReverse() err = %v, want context.Canceled", err)
 	}
 }
@@ -600,23 +599,23 @@ func Test_baseCursor_And_baseIDCursor_Methods(t *testing.T) {
 
 			cur.(*baseCursor[*testStruct]).txn = &canceledTxn
 
-			if _, err = cur.First(); !stderrors.Is(err, context.Canceled) {
+			if _, err = cur.First(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseCursor.First() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = cur.Last(); !stderrors.Is(err, context.Canceled) {
+			if _, err = cur.Last(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseCursor.Last() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = cur.Next(); !stderrors.Is(err, context.Canceled) {
+			if _, err = cur.Next(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseCursor.Next() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = cur.Prev(); !stderrors.Is(err, context.Canceled) {
+			if _, err = cur.Prev(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseCursor.Prev() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = cur.Seek("00000000"); !stderrors.Is(err, context.Canceled) {
+			if _, err = cur.Seek("00000000"); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseCursor.Seek() err = %v, want context.Canceled", err)
 			}
 
@@ -627,23 +626,23 @@ func Test_baseCursor_And_baseIDCursor_Methods(t *testing.T) {
 
 			idCur.(*baseIDCursor[*testStruct]).txn = &canceledTxn
 
-			if _, err = idCur.First(); !stderrors.Is(err, context.Canceled) {
+			if _, err = idCur.First(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseIDCursor.First() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = idCur.Last(); !stderrors.Is(err, context.Canceled) {
+			if _, err = idCur.Last(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseIDCursor.Last() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = idCur.Next(); !stderrors.Is(err, context.Canceled) {
+			if _, err = idCur.Next(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseIDCursor.Next() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = idCur.Prev(); !stderrors.Is(err, context.Canceled) {
+			if _, err = idCur.Prev(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseIDCursor.Prev() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = idCur.Seek("00000000"); !stderrors.Is(err, context.Canceled) {
+			if _, err = idCur.Seek("00000000"); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseIDCursor.Seek() err = %v, want context.Canceled", err)
 			}
 
@@ -941,11 +940,11 @@ func Test_comparisonCursor_Keyed_RangeBounds(t *testing.T) {
 			lastVal, lastErr := m.GetLast(opts)
 			switch len(tt.wantForward) {
 			case 0:
-				if !stderrors.Is(firstErr, ErrEntryNotFound) {
+				if !errors.Is(firstErr, ErrEntryNotFound) {
 					t.Fatalf("GetFirst() err = %v, want ErrEntryNotFound", firstErr)
 				}
 
-				if !stderrors.Is(lastErr, ErrEntryNotFound) {
+				if !errors.Is(lastErr, ErrEntryNotFound) {
 					t.Fatalf("GetLast() err = %v, want ErrEntryNotFound", lastErr)
 				}
 			default:
@@ -1103,25 +1102,25 @@ func Test_comparisonCursor_Keyed_RangeBounds(t *testing.T) {
 	})
 
 	t.Run("ComparisonFn error propagation", func(t *testing.T) {
-		wantErr := stderrors.New("boom")
+		wantErr := errors.New("boom")
 		errFilter := filters.Comparison("users", func(string) (bool, error) {
 			return false, wantErr
 		})
 
 		opts := NewFilteringOpts(errFilter)
-		if _, _, err := m.GetFiltered(opts); !stderrors.Is(err, wantErr) {
+		if _, _, err := m.GetFiltered(opts); !errors.Is(err, wantErr) {
 			t.Fatalf("GetFiltered() err = %v, want %v", err, wantErr)
 		}
 
-		if _, err := m.GetFirst(opts); !stderrors.Is(err, wantErr) {
+		if _, err := m.GetFirst(opts); !errors.Is(err, wantErr) {
 			t.Fatalf("GetFirst() err = %v, want %v", err, wantErr)
 		}
 
-		if _, err := m.GetLast(opts); !stderrors.Is(err, wantErr) {
+		if _, err := m.GetLast(opts); !errors.Is(err, wantErr) {
 			t.Fatalf("GetLast() err = %v, want %v", err, wantErr)
 		}
 
-		if err := m.ForEach(func(string, *testStruct) error { return nil }, opts); !stderrors.Is(err, wantErr) {
+		if err := m.ForEach(func(string, *testStruct) error { return nil }, opts); !errors.Is(err, wantErr) {
 			t.Fatalf("ForEach() err = %v, want %v", err, wantErr)
 		}
 
@@ -1131,19 +1130,19 @@ func Test_comparisonCursor_Keyed_RangeBounds(t *testing.T) {
 				return err
 			}
 
-			if _, err = cur.First(); !stderrors.Is(err, wantErr) {
+			if _, err = cur.First(); !errors.Is(err, wantErr) {
 				t.Fatalf("Cursor.First() err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = cur.Last(); !stderrors.Is(err, wantErr) {
+			if _, err = cur.Last(); !errors.Is(err, wantErr) {
 				t.Fatalf("Cursor.Last() err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = cur.Seek("user_1::00000000"); !stderrors.Is(err, wantErr) {
+			if _, err = cur.Seek("user_1::00000000"); !errors.Is(err, wantErr) {
 				t.Fatalf("Cursor.Seek() err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = cur.SeekReverse("user_1::00000000"); !stderrors.Is(err, wantErr) {
+			if _, err = cur.SeekReverse("user_1::00000000"); !errors.Is(err, wantErr) {
 				t.Fatalf("Cursor.SeekReverse() err = %v, want %v", err, wantErr)
 			}
 
@@ -1152,11 +1151,11 @@ func Test_comparisonCursor_Keyed_RangeBounds(t *testing.T) {
 				return err
 			}
 
-			if _, err = fc.HasForward([]byte("00000000")); !stderrors.Is(err, wantErr) {
+			if _, err = fc.HasForward([]byte("00000000")); !errors.Is(err, wantErr) {
 				t.Fatalf("HasForward() err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = fc.HasReverse([]byte("00000000")); !stderrors.Is(err, wantErr) {
+			if _, err = fc.HasReverse([]byte("00000000")); !errors.Is(err, wantErr) {
 				t.Fatalf("HasReverse() err = %v, want %v", err, wantErr)
 			}
 
@@ -1170,11 +1169,11 @@ func Test_comparisonCursor_Keyed_RangeBounds(t *testing.T) {
 
 	t.Run("missing relationshipKey returns ErrRelationshipNotFound", func(t *testing.T) {
 		opts := NewFilteringOpts(filters.Comparison("does_not_exist", nil))
-		if _, _, err := m.GetFiltered(opts); !stderrors.Is(err, ErrRelationshipNotFound) {
+		if _, _, err := m.GetFiltered(opts); !errors.Is(err, ErrRelationshipNotFound) {
 			t.Fatalf("GetFiltered() err = %v, want ErrRelationshipNotFound", err)
 		}
 
-		if _, err := m.GetFirst(opts); !stderrors.Is(err, ErrRelationshipNotFound) {
+		if _, err := m.GetFirst(opts); !errors.Is(err, ErrRelationshipNotFound) {
 			t.Fatalf("GetFirst() err = %v, want ErrRelationshipNotFound", err)
 		}
 	})
@@ -1233,35 +1232,35 @@ func Test_comparisonCursor_Keyed_RangeBounds(t *testing.T) {
 
 			cancel()
 
-			if _, err = fc.First(); !stderrors.Is(err, context.Canceled) {
+			if _, err = fc.First(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("First() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = fc.Last(); !stderrors.Is(err, context.Canceled) {
+			if _, err = fc.Last(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("Last() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = fc.Next(); !stderrors.Is(err, context.Canceled) {
+			if _, err = fc.Next(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("Next() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = fc.Prev(); !stderrors.Is(err, context.Canceled) {
+			if _, err = fc.Prev(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("Prev() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = fc.SeekForward([]byte("user_1"), []byte("00000000")); !stderrors.Is(err, context.Canceled) {
+			if _, err = fc.SeekForward([]byte("user_1"), []byte("00000000")); !errors.Is(err, context.Canceled) {
 				t.Fatalf("SeekForward() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = fc.SeekReverse([]byte("user_1"), []byte("00000000")); !stderrors.Is(err, context.Canceled) {
+			if _, err = fc.SeekReverse([]byte("user_1"), []byte("00000000")); !errors.Is(err, context.Canceled) {
 				t.Fatalf("SeekReverse() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = fc.HasForward([]byte("00000000")); !stderrors.Is(err, context.Canceled) {
+			if _, err = fc.HasForward([]byte("00000000")); !errors.Is(err, context.Canceled) {
 				t.Fatalf("HasForward() err = %v, want context.Canceled", err)
 			}
 
-			if _, err = fc.HasReverse([]byte("00000000")); !stderrors.Is(err, context.Canceled) {
+			if _, err = fc.HasReverse([]byte("00000000")); !errors.Is(err, context.Canceled) {
 				t.Fatalf("HasReverse() err = %v, want context.Canceled", err)
 			}
 
@@ -1544,11 +1543,11 @@ func Test_baseComparisonCursor_RangeBounds(t *testing.T) {
 			lastVal, lastErr := m.GetLast(opts)
 			switch len(tt.wantForward) {
 			case 0:
-				if !stderrors.Is(firstErr, ErrEntryNotFound) {
+				if !errors.Is(firstErr, ErrEntryNotFound) {
 					t.Fatalf("GetFirst() err = %v, want ErrEntryNotFound", firstErr)
 				}
 
-				if !stderrors.Is(lastErr, ErrEntryNotFound) {
+				if !errors.Is(lastErr, ErrEntryNotFound) {
 					t.Fatalf("GetLast() err = %v, want ErrEntryNotFound", lastErr)
 				}
 			default:
@@ -1648,21 +1647,21 @@ func Test_baseComparisonCursor_RangeBounds(t *testing.T) {
 	})
 
 	t.Run("ComparisonFn error propagation", func(t *testing.T) {
-		wantErr := stderrors.New("base comparison error")
+		wantErr := errors.New("base comparison error")
 		errFilter := filters.Comparison("", func(string) (bool, error) {
 			return false, wantErr
 		})
 
 		opts := NewFilteringOpts(errFilter)
-		if _, _, err := m.GetFiltered(opts); !stderrors.Is(err, wantErr) {
+		if _, _, err := m.GetFiltered(opts); !errors.Is(err, wantErr) {
 			t.Fatalf("GetFiltered() err = %v, want %v", err, wantErr)
 		}
 
-		if _, err := m.GetFirst(opts); !stderrors.Is(err, wantErr) {
+		if _, err := m.GetFirst(opts); !errors.Is(err, wantErr) {
 			t.Fatalf("GetFirst() err = %v, want %v", err, wantErr)
 		}
 
-		if _, err := m.GetLast(opts); !stderrors.Is(err, wantErr) {
+		if _, err := m.GetLast(opts); !errors.Is(err, wantErr) {
 			t.Fatalf("GetLast() err = %v, want %v", err, wantErr)
 		}
 
@@ -1672,11 +1671,11 @@ func Test_baseComparisonCursor_RangeBounds(t *testing.T) {
 				return err
 			}
 
-			if _, err = fc.HasForward([]byte("00000001")); !stderrors.Is(err, wantErr) {
+			if _, err = fc.HasForward([]byte("00000001")); !errors.Is(err, wantErr) {
 				t.Fatalf("HasForward() err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = fc.HasReverse([]byte("00000001")); !stderrors.Is(err, wantErr) {
+			if _, err = fc.HasReverse([]byte("00000001")); !errors.Is(err, wantErr) {
 				t.Fatalf("HasReverse() err = %v, want %v", err, wantErr)
 			}
 
@@ -1698,11 +1697,11 @@ func Test_inverseMatchCursor_EdgeCases(t *testing.T) {
 			t.Fatalf("GetFiltered() = (%v, %v), want empty", es, err)
 		}
 
-		if _, err = m.GetFirst(opts); !stderrors.Is(err, ErrEntryNotFound) {
+		if _, err = m.GetFirst(opts); !errors.Is(err, ErrEntryNotFound) {
 			t.Fatalf("GetFirst() err = %v, want ErrEntryNotFound", err)
 		}
 
-		if _, err = m.GetLast(opts); !stderrors.Is(err, ErrEntryNotFound) {
+		if _, err = m.GetLast(opts); !errors.Is(err, ErrEntryNotFound) {
 			t.Fatalf("GetLast() err = %v, want ErrEntryNotFound", err)
 		}
 
@@ -1765,11 +1764,11 @@ func Test_inverseMatchCursor_EdgeCases(t *testing.T) {
 			t.Fatalf("GetFiltered() = (%v, %v), want empty", es, err)
 		}
 
-		if _, err = m.GetFirst(opts); !stderrors.Is(err, ErrEntryNotFound) {
+		if _, err = m.GetFirst(opts); !errors.Is(err, ErrEntryNotFound) {
 			t.Fatalf("GetFirst() err = %v, want ErrEntryNotFound", err)
 		}
 
-		if _, err = m.GetLast(opts); !stderrors.Is(err, ErrEntryNotFound) {
+		if _, err = m.GetLast(opts); !errors.Is(err, ErrEntryNotFound) {
 			t.Fatalf("GetLast() err = %v, want ErrEntryNotFound", err)
 		}
 	})
@@ -1859,7 +1858,7 @@ func Test_inverseMatchCursor_EdgeCases(t *testing.T) {
 	t.Run("missing relationshipKey returns ErrRelationshipNotFound", func(t *testing.T) {
 		m := newCursorsTestDB(t)
 		opts := NewFilteringOpts(filters.InverseMatch("missing_key", "user_0"))
-		if _, _, err := m.GetFiltered(opts); !stderrors.Is(err, ErrRelationshipNotFound) {
+		if _, _, err := m.GetFiltered(opts); !errors.Is(err, ErrRelationshipNotFound) {
 			t.Fatalf("GetFiltered() err = %v, want ErrRelationshipNotFound", err)
 		}
 	})
@@ -1996,7 +1995,7 @@ func Test_Match_Nop_Multi_FilteringOpts(t *testing.T) {
 		})
 
 		missingKeyOpts := NewFilteringOpts(filters.Match("missing_key", "user_1"))
-		if _, _, err := m.GetFiltered(missingKeyOpts); !stderrors.Is(err, ErrRelationshipNotFound) {
+		if _, _, err := m.GetFiltered(missingKeyOpts); !errors.Is(err, ErrRelationshipNotFound) {
 			t.Fatalf("GetFiltered(missingKey) err = %v, want ErrRelationshipNotFound", err)
 		}
 
@@ -2005,11 +2004,11 @@ func Test_Match_Nop_Multi_FilteringOpts(t *testing.T) {
 			t.Fatalf("GetFiltered(missingID) = (%v, %v), want empty", es, err)
 		}
 
-		if _, err := m.GetFirst(missingIDOpts); !stderrors.Is(err, ErrEntryNotFound) {
+		if _, err := m.GetFirst(missingIDOpts); !errors.Is(err, ErrEntryNotFound) {
 			t.Fatalf("GetFirst(missingID) err = %v, want ErrEntryNotFound", err)
 		}
 
-		if _, err := m.GetLast(missingIDOpts); !stderrors.Is(err, ErrEntryNotFound) {
+		if _, err := m.GetLast(missingIDOpts); !errors.Is(err, ErrEntryNotFound) {
 			t.Fatalf("GetLast(missingID) err = %v, want ErrEntryNotFound", err)
 		}
 
@@ -2117,7 +2116,7 @@ func Test_Match_Nop_Multi_FilteringOpts(t *testing.T) {
 		}
 
 		err = m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
-			if _, err = newMultiIDCursor(txn, nil); !stderrors.Is(err, ErrEmptyFilters) {
+			if _, err = newMultiIDCursor(txn, nil); !errors.Is(err, ErrEmptyFilters) {
 				t.Fatalf("newMultiIDCursor(nil) err = %v, want ErrEmptyFilters", err)
 			}
 
@@ -2126,11 +2125,11 @@ func Test_Match_Nop_Multi_FilteringOpts(t *testing.T) {
 				filters.Match("users", "user_1"),
 				filters.Match("missing_relationship", "x"),
 			}
-			if _, err = txn.Cursor(badFilters...); !stderrors.Is(err, ErrRelationshipNotFound) {
+			if _, err = txn.Cursor(badFilters...); !errors.Is(err, ErrRelationshipNotFound) {
 				t.Fatalf("Cursor(partial failure) err = %v, want ErrRelationshipNotFound", err)
 			}
 
-			if _, err = txn.IDCursor(badFilters...); !stderrors.Is(err, ErrRelationshipNotFound) {
+			if _, err = txn.IDCursor(badFilters...); !errors.Is(err, ErrRelationshipNotFound) {
 				t.Fatalf("IDCursor(partial failure) err = %v, want ErrRelationshipNotFound", err)
 			}
 
@@ -2275,89 +2274,89 @@ func Test_Match_Nop_Multi_FilteringOpts(t *testing.T) {
 
 func assertFilterCursorClosed(t *testing.T, name string, fc filterCursor) {
 	t.Helper()
-	if _, err := fc.First(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := fc.First(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.First() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := fc.Last(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := fc.Last(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Last() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := fc.Next(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := fc.Next(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Next() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := fc.Prev(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := fc.Prev(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Prev() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := fc.SeekForward([]byte("user_1"), []byte("00000000")); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := fc.SeekForward([]byte("user_1"), []byte("00000000")); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.SeekForward() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := fc.SeekReverse([]byte("user_1"), []byte("00000000")); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := fc.SeekReverse([]byte("user_1"), []byte("00000000")); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.SeekReverse() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := fc.HasForward([]byte("00000000")); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := fc.HasForward([]byte("00000000")); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.HasForward() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := fc.HasReverse([]byte("00000000")); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := fc.HasReverse([]byte("00000000")); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.HasReverse() after teardown = %v, want ErrIsClosed", name, err)
 	}
 }
 
 func assertCursorClosed(t *testing.T, name string, c Cursor[*testStruct]) {
 	t.Helper()
-	if _, err := c.First(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.First(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.First() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.Last(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.Last(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Last() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.Next(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.Next(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Next() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.Prev(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.Prev(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Prev() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.Seek("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.Seek("00000000"); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Seek() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.SeekReverse("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.SeekReverse("00000000"); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.SeekReverse() after teardown = %v, want ErrIsClosed", name, err)
 	}
 }
 
 func assertIDCursorClosed(t *testing.T, name string, c IDCursor) {
 	t.Helper()
-	if _, err := c.First(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.First(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.First() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.Last(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.Last(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Last() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.Next(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.Next(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Next() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.Prev(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.Prev(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Prev() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.Seek("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.Seek("00000000"); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.Seek() after teardown = %v, want ErrIsClosed", name, err)
 	}
 
-	if _, err := c.SeekReverse("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+	if _, err := c.SeekReverse("00000000"); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("%s.SeekReverse() after teardown = %v, want ErrIsClosed", name, err)
 	}
 }
@@ -2432,10 +2431,10 @@ func Test_Cursor_Teardown_ReturnsErrIsClosed(t *testing.T) {
 		assertCursorClosed(t, "multiCursor", multi)
 
 		multic := multi.(*multiCursor[*testStruct])
-		if _, err = multic.HasForward("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+		if _, err = multic.HasForward("00000000"); !errors.Is(err, ErrIsClosed) {
 			t.Fatalf("multiCursor.HasForward() after teardown = %v, want ErrIsClosed", err)
 		}
-		if _, err = multic.HasReverse("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+		if _, err = multic.HasReverse("00000000"); !errors.Is(err, ErrIsClosed) {
 			t.Fatalf("multiCursor.HasReverse() after teardown = %v, want ErrIsClosed", err)
 		}
 
@@ -2445,10 +2444,10 @@ func Test_Cursor_Teardown_ReturnsErrIsClosed(t *testing.T) {
 		}
 		mid.teardown()
 		assertIDCursorClosed(t, "multiIDCursor", mid)
-		if _, err = mid.HasForward("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+		if _, err = mid.HasForward("00000000"); !errors.Is(err, ErrIsClosed) {
 			t.Fatalf("multiIDCursor.HasForward() after teardown = %v, want ErrIsClosed", err)
 		}
-		if _, err = mid.HasReverse("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+		if _, err = mid.HasReverse("00000000"); !errors.Is(err, ErrIsClosed) {
 			t.Fatalf("multiIDCursor.HasReverse() after teardown = %v, want ErrIsClosed", err)
 		}
 
@@ -2645,7 +2644,7 @@ func Test_Cursor_BugRegressions(t *testing.T) {
 			}
 			defer cc.teardown()
 
-			if _, err = cc.First(); !stderrors.Is(err, context.Canceled) {
+			if _, err = cc.First(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("comparisonCursor.First() mid-loop cancel = %v, want context.Canceled", err)
 			}
 
@@ -2664,7 +2663,7 @@ func Test_Cursor_BugRegressions(t *testing.T) {
 			}
 			defer bcc.teardown()
 
-			if _, err = bcc.Last(); !stderrors.Is(err, context.Canceled) {
+			if _, err = bcc.Last(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("baseComparisonCursor.Last() mid-loop cancel = %v, want context.Canceled", err)
 			}
 
@@ -2683,11 +2682,11 @@ func Test_Base_And_MultiCursor_Hardening(t *testing.T) {
 			canceledTxn, cleanup := makeCanceledTxn(txn)
 			defer cleanup()
 
-			if _, err = newBaseCursor(canceledTxn); !stderrors.Is(err, context.Canceled) {
+			if _, err = newBaseCursor(canceledTxn); !errors.Is(err, context.Canceled) {
 				t.Fatalf("newBaseCursor(canceled) = %v, want context.Canceled", err)
 			}
 
-			if _, err = newBaseIDCursor(canceledTxn); !stderrors.Is(err, context.Canceled) {
+			if _, err = newBaseIDCursor(canceledTxn); !errors.Is(err, context.Canceled) {
 				t.Fatalf("newBaseIDCursor(canceled) = %v, want context.Canceled", err)
 			}
 
@@ -2724,7 +2723,7 @@ func Test_Base_And_MultiCursor_Hardening(t *testing.T) {
 				return err
 			}
 
-			if _, err = cur.First(); !stderrors.Is(err, ErrEntryNotFound) {
+			if _, err = cur.First(); !errors.Is(err, ErrEntryNotFound) {
 				t.Fatalf("multiCursor.First() on missing entry = %v, want ErrEntryNotFound", err)
 			}
 
@@ -2746,7 +2745,7 @@ func Test_Base_And_MultiCursor_Hardening(t *testing.T) {
 		)
 
 		var (
-			wantErr = stderrors.New("secondary comparison failed")
+			wantErr = errors.New("secondary comparison failed")
 			fsErr   = []Filter{
 				filters.Match("users", "user_1"),
 				filters.Comparison("contacts", func(string) (bool, error) {
@@ -2762,19 +2761,19 @@ func Test_Base_And_MultiCursor_Hardening(t *testing.T) {
 			}
 			defer midErr.teardown()
 
-			if _, err = midErr.First(); !stderrors.Is(err, wantErr) {
+			if _, err = midErr.First(); !errors.Is(err, wantErr) {
 				t.Fatalf("multiIDCursor.First() secondary err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = midErr.Last(); !stderrors.Is(err, wantErr) {
+			if _, err = midErr.Last(); !errors.Is(err, wantErr) {
 				t.Fatalf("multiIDCursor.Last() secondary err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = midErr.Seek("::00000001"); !stderrors.Is(err, wantErr) {
+			if _, err = midErr.Seek("::00000001"); !errors.Is(err, wantErr) {
 				t.Fatalf("multiIDCursor.Seek() secondary err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = midErr.SeekReverse("::00000002"); !stderrors.Is(err, wantErr) {
+			if _, err = midErr.SeekReverse("::00000002"); !errors.Is(err, wantErr) {
 				t.Fatalf("multiIDCursor.SeekReverse() secondary err = %v, want %v", err, wantErr)
 			}
 

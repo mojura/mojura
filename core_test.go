@@ -2,7 +2,7 @@ package mojura
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gdbu/errors"
 	"github.com/mojura/backend"
 	"github.com/mojura/kiroku"
 	"github.com/mojura/mojura/filters"
@@ -66,7 +65,7 @@ func Test_Core_New_InitFailures(t *testing.T) {
 		dir := t.TempDir()
 		opts := MakeOpts("test", dir)
 		m, err := New[*testStruct](opts, "users", "contacts", "groups", "tags", "extra")
-		if !stderrors.Is(err, ErrInvalidNumberOfRelationships) {
+		if !errors.Is(err, ErrInvalidNumberOfRelationships) {
 			if m != nil {
 				_ = m.Close()
 			}
@@ -82,7 +81,7 @@ func Test_Core_New_InitFailures(t *testing.T) {
 		dir := t.TempDir()
 		opts := MakeOpts("test", dir)
 		m, err := New[*testStruct](opts, "users")
-		if !stderrors.Is(err, ErrInvalidNumberOfRelationships) {
+		if !errors.Is(err, ErrInvalidNumberOfRelationships) {
 			if m != nil {
 				_ = m.Close()
 			}
@@ -138,7 +137,7 @@ func Test_Core_Close_IdempotentAndPostCloseErrors(t *testing.T) {
 		t.Fatalf("first Close() failed: %v", err)
 	}
 
-	if err := m.Close(); !stderrors.Is(err, errors.ErrIsClosed) {
+	if err := m.Close(); !errors.Is(err, ErrIsClosed) {
 		t.Fatalf("second Close() error = %v, want ErrIsClosed", err)
 	}
 
@@ -180,7 +179,7 @@ func Test_Core_Close_IdempotentAndPostCloseErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.call(); !stderrors.Is(err, errors.ErrIsClosed) {
+			if err := tt.call(); !errors.Is(err, ErrIsClosed) {
 				t.Fatalf("%s() after Close() error = %v, want ErrIsClosed", tt.name, err)
 			}
 		})
@@ -191,11 +190,11 @@ func Test_Core_GetFirst_GetLast_NilOpts(t *testing.T) {
 	dir := t.TempDir()
 	m := newTestDB(t, MakeOpts("test", dir), "users", "contacts", "groups", "tags")
 
-	if _, err := m.GetFirst(nil); !stderrors.Is(err, ErrEntryNotFound) {
+	if _, err := m.GetFirst(nil); !errors.Is(err, ErrEntryNotFound) {
 		t.Fatalf("GetFirst(nil) on empty DB error = %v, want ErrEntryNotFound", err)
 	}
 
-	if _, err := m.GetLast(nil); !stderrors.Is(err, ErrEntryNotFound) {
+	if _, err := m.GetLast(nil); !errors.Is(err, ErrEntryNotFound) {
 		t.Fatalf("GetLast(nil) on empty DB error = %v, want ErrEntryNotFound", err)
 	}
 
@@ -275,11 +274,11 @@ func Test_Core_Delete_ValidationAndNotFound(t *testing.T) {
 	dir := t.TempDir()
 	m := newTestDB(t, MakeOpts("test", dir), "users", "contacts", "groups", "tags")
 
-	if _, err := m.Delete(""); !stderrors.Is(err, ErrEmptyEntryID) {
+	if _, err := m.Delete(""); !errors.Is(err, ErrEmptyEntryID) {
 		t.Fatalf("Delete(\"\") error = %v, want ErrEmptyEntryID", err)
 	}
 
-	if _, err := m.Delete("missing-id"); !stderrors.Is(err, ErrEntryNotFound) {
+	if _, err := m.Delete("missing-id"); !errors.Is(err, ErrEntryNotFound) {
 		t.Fatalf("Delete(\"missing-id\") error = %v, want ErrEntryNotFound", err)
 	}
 }
@@ -313,7 +312,7 @@ func Test_Core_Rollbacks(t *testing.T) {
 				Value:      "invalid",
 			}
 
-			if _, newErr := txn.New(invalid); !stderrors.Is(newErr, ErrInvalidNumberOfRelationships) {
+			if _, newErr := txn.New(invalid); !errors.Is(newErr, ErrInvalidNumberOfRelationships) {
 				t.Fatalf("txn.New(invalid) error = %v, want ErrInvalidNumberOfRelationships", newErr)
 			}
 
@@ -340,12 +339,12 @@ func Test_Core_Rollbacks(t *testing.T) {
 			t.Fatalf("New() failed: %v", err)
 		}
 
-		callbackErr := stderrors.New("abort update")
+		callbackErr := errors.New("abort update")
 		if _, err = m.Update(created.ID, func(v *testStruct) error {
 			v.Value = "mutated"
 			v.UserID = "u2"
 			return callbackErr
-		}); !stderrors.Is(err, callbackErr) {
+		}); !errors.Is(err, callbackErr) {
 			t.Fatalf("Update() error = %v, want %v", err, callbackErr)
 		}
 
@@ -442,7 +441,7 @@ func Test_Core_updateRelationships_LengthMismatches(t *testing.T) {
 		v.Rels = Relationships{{"v0"}, {"v1"}, {"v2"}, {"v3"}}
 		return nil
 	})
-	if !stderrors.Is(err, ErrInvalidNumberOfRelationships) {
+	if !errors.Is(err, ErrInvalidNumberOfRelationships) {
 		t.Fatalf("Update(too many slots) error = %v, want ErrInvalidNumberOfRelationships", err)
 	}
 }
@@ -498,7 +497,7 @@ func Test_Core_Exists_ForEachID_And_IsMirror(t *testing.T) {
 				return nil
 			}, nil)
 		})
-		if !stderrors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("ForEachID(cancelled) error = %v, want context.Canceled", err)
 		}
 
@@ -582,7 +581,7 @@ func Test_Core_Exists_ForEachID_And_IsMirror(t *testing.T) {
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				if err := tt.call(); !stderrors.Is(err, ErrMirrorCannotPerformWriteActions) {
+				if err := tt.call(); !errors.Is(err, ErrMirrorCannotPerformWriteActions) {
 					t.Fatalf("%s() error = %v, want ErrMirrorCannotPerformWriteActions", tt.name, err)
 				}
 			})
@@ -715,7 +714,7 @@ func Test_Core_processBlock_TypeDeleteReplayRemovesRelationships(t *testing.T) {
 		t.Fatalf("Exists(entryA) after replay = (%v, %v), want (false, nil)", exists, exErr)
 	}
 
-	if _, gErr := m2.Get(entryA.ID); !stderrors.Is(gErr, ErrEntryNotFound) {
+	if _, gErr := m2.Get(entryA.ID); !errors.Is(gErr, ErrEntryNotFound) {
 		t.Fatalf("Get(entryA) after replay error = %v, want ErrEntryNotFound", gErr)
 	}
 
@@ -1145,7 +1144,7 @@ func Test_Core_ClosedMirror_AllOpsReturnErrIsClosed(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := tt.call(); !stderrors.Is(err, errors.ErrIsClosed) {
+			if err := tt.call(); !errors.Is(err, ErrIsClosed) {
 				t.Fatalf("%s() on closed mirror error = %v, want ErrIsClosed", tt.name, err)
 			}
 		})
@@ -1155,19 +1154,19 @@ func Test_Core_ClosedMirror_AllOpsReturnErrIsClosed(t *testing.T) {
 func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 	t.Run("initializer and initBuckets errors with cleanup", func(t *testing.T) {
 		var (
-			initErr      = stderrors.New("open backend failed")
-			txnErr       = stderrors.New("txn failed")
-			entriesErr   = stderrors.New("entries bucket failed")
-			lookupsErr   = stderrors.New("lookups bucket failed")
-			metaErr      = stderrors.New("meta bucket failed")
-			relsErr      = stderrors.New("relationships bucket failed")
-			relChildErr  = stderrors.New("relationship child bucket failed")
-			closeErr     = stderrors.New("db close failed")
+			initErr      = errors.New("open backend failed")
+			txnErr       = errors.New("txn failed")
+			entriesErr   = errors.New("entries bucket failed")
+			lookupsErr   = errors.New("lookups bucket failed")
+			metaErr      = errors.New("meta bucket failed")
+			relsErr      = errors.New("relationships bucket failed")
+			relChildErr  = errors.New("relationship child bucket failed")
+			closeErr     = errors.New("db close failed")
 			initFailOpts = MakeOpts("initfail", t.TempDir())
 		)
 
 		initFailOpts.Initializer = &mockBackendInitializer{err: initErr}
-		if m, err := New[*testStruct](initFailOpts, "users", "contacts", "groups", "tags"); !stderrors.Is(err, initErr) || m != nil {
+		if m, err := New[*testStruct](initFailOpts, "users", "contacts", "groups", "tags"); !errors.Is(err, initErr) || m != nil {
 			t.Fatalf("New(initErr) = (%v, %v), want (nil, initErr)", m, err)
 		}
 
@@ -1243,7 +1242,7 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 				opts := MakeOpts("test", t.TempDir())
 				opts.Initializer = &mockBackendInitializer{db: tt.backend}
 				m, err := New[*testStruct](opts, "users", "contacts", "groups", "tags")
-				if !stderrors.Is(err, tt.wantErr) {
+				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("New() error = %v, want %v", err, tt.wantErr)
 				}
 
@@ -1255,7 +1254,7 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 					t.Fatal("expected mock backend to be closed by cleanup")
 				}
 
-				if tt.backend.closeErr != nil && !stderrors.Is(err, tt.backend.closeErr) {
+				if tt.backend.closeErr != nil && !errors.Is(err, tt.backend.closeErr) {
 					t.Fatalf("New() error = %v, want joined closeErr %v", err, tt.backend.closeErr)
 				}
 			})
@@ -1264,7 +1263,7 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 
 	t.Run("one-shot consumer failure triggers OnError and cleanup", func(t *testing.T) {
 		var (
-			srcErr = stderrors.New("source unavailable")
+			srcErr = errors.New("source unavailable")
 			opts   = MakeOpts("oneshot", t.TempDir())
 		)
 
@@ -1284,8 +1283,8 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 
 	t.Run("default OnLog OnError and closeResources branches", func(t *testing.T) {
 		var (
-			cErr  = stderrors.New("closer error")
-			dbErr = stderrors.New("db error")
+			cErr  = errors.New("closer error")
+			dbErr = errors.New("db error")
 			opts  = MakeOpts("callbacks", t.TempDir())
 			mc    = &mockCloser{err: cErr}
 			mb    = &mockBackend{closeErr: dbErr}
@@ -1294,7 +1293,7 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 		m.opts.OnLog("default log test")
 		m.opts.OnError(nil)
-		m.opts.OnError(stderrors.New("default error test"))
+		m.opts.OnError(errors.New("default error test"))
 
 		var (
 			pCloseTest Mojura[*testStruct]
@@ -1307,7 +1306,7 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 		}
 
 		pCloseTest.db = mb
-		if err = pCloseTest.closeResources(); !stderrors.Is(err, dbErr) {
+		if err = pCloseTest.closeResources(); !errors.Is(err, dbErr) {
 			t.Fatalf("closeResources(p) error = %v, want %v", err, dbErr)
 		}
 
@@ -1319,7 +1318,7 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 		cCloseTest.c = mc
 		cCloseTest.db = &mockBackend{closeErr: dbErr}
 		err = cCloseTest.closeResources()
-		if !stderrors.Is(err, cErr) || !stderrors.Is(err, dbErr) {
+		if !errors.Is(err, cErr) || !errors.Is(err, dbErr) {
 			t.Fatalf("closeResources(c) error = %v, want joined %v and %v", err, cErr, dbErr)
 		}
 
@@ -1337,11 +1336,11 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 
 		// dumpHistory with missing entries bucket.
 		txn := makeTransaction(context.Background(), m, &mockBackendTxn{buckets: map[string]backend.Bucket{}}, nil)
-		if _, err := m.dumpHistory(&txn); !stderrors.Is(err, ErrNotInitialized) {
+		if _, err := m.dumpHistory(&txn); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("dumpHistory(missing entries) error = %v, want ErrNotInitialized", err)
 		}
 
-		if _, err := m.hasEntries(&txn); !stderrors.Is(err, ErrNotInitialized) {
+		if _, err := m.hasEntries(&txn); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("hasEntries(missing entries) error = %v, want ErrNotInitialized", err)
 		}
 
@@ -1351,7 +1350,7 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 		if err := m.ReadTransaction(cancelledCtx, func(rtxn *Transaction[*testStruct]) error {
 			_, err := m.dumpHistory(rtxn)
 			return err
-		}); !stderrors.Is(err, context.Canceled) {
+		}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("dumpHistory(cancelled) error = %v, want context.Canceled", err)
 		}
 
@@ -1416,7 +1415,7 @@ func Test_Core_New_BackendAndKirokuFailures(t *testing.T) {
 		// Reopen fresh producer to get Meta() LastProcessedTimestamp == 0, then close inside ReadTransaction is tricky;
 		// instead test dumpHistory failure directly via a backend whose entries bucket has an entry and closed producer
 		// only if Meta() succeeds. We can test dumpHistory write error directly above, and buildHistory error via ReadTransaction fail:
-		mbReadFail := &mockBackend{readErr: stderrors.New("read failed")}
+		mbReadFail := &mockBackend{readErr: errors.New("read failed")}
 		prod3, err := kiroku.NewProducer(MakeOpts("bh3", t.TempDir()).Options, nil)
 		if err != nil {
 			t.Fatalf("NewProducer(3) failed: %v", err)
@@ -1443,7 +1442,7 @@ func Test_Core_Cursor_ErrorsAndBreak(t *testing.T) {
 		t.Fatalf("New() failed: %v", err)
 	}
 
-	customErr := stderrors.New("cursor callback failed")
+	customErr := errors.New("cursor callback failed")
 
 	type testcase struct {
 		name    string
@@ -1486,7 +1485,7 @@ func Test_Core_Cursor_ErrorsAndBreak(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := m.Cursor(tt.fn, tt.filters...)
-			if !stderrors.Is(err, tt.wantErr) {
+			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Cursor() error = %v, want %v", err, tt.wantErr)
 			}
 		})
@@ -1507,7 +1506,7 @@ func Test_Core_RunTransaction_And_Snapshot_EdgeCases(t *testing.T) {
 			cancel()
 			return nil
 		})
-		if !stderrors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("Transaction() with cancel inside fn error = %v, want context.Canceled", err)
 		}
 
@@ -1544,7 +1543,7 @@ func Test_Core_RunTransaction_And_Snapshot_EdgeCases(t *testing.T) {
 
 		// Missing entries bucket in copyEntries.
 		missingTxn := makeTransaction(context.Background(), m, &mockBackendTxn{buckets: map[string]backend.Bucket{}}, nil)
-		if err := m.copyEntries(&missingTxn); !stderrors.Is(err, ErrNotInitialized) {
+		if err := m.copyEntries(&missingTxn); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("copyEntries(missing entries) error = %v, want ErrNotInitialized", err)
 		}
 
@@ -1556,7 +1555,7 @@ func Test_Core_RunTransaction_And_Snapshot_EdgeCases(t *testing.T) {
 			defer txn.teardown()
 			return m.copyEntries(&txn)
 		})
-		if !stderrors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("copyEntries(cancelled) error = %v, want context.Canceled", err)
 		}
 	})
@@ -1564,12 +1563,12 @@ func Test_Core_RunTransaction_And_Snapshot_EdgeCases(t *testing.T) {
 	t.Run("purge and reindex backend error paths", func(t *testing.T) {
 		m := newTestDB(t, MakeOpts("purge-reindex", t.TempDir()), "users", "contacts", "groups", "tags")
 
-		delErr := stderrors.New("delete bucket failed")
+		delErr := errors.New("delete bucket failed")
 		badPurgeTxn := &mockBackendTxn{
 			buckets:      map[string]backend.Bucket{},
 			deleteErrors: map[string]error{"entries": delErr},
 		}
-		if err := m.purge(badPurgeTxn); !stderrors.Is(err, delErr) {
+		if err := m.purge(badPurgeTxn); !errors.Is(err, delErr) {
 			t.Fatalf("purge(delete error) = %v, want %v", err, delErr)
 		}
 
@@ -1578,17 +1577,17 @@ func Test_Core_RunTransaction_And_Snapshot_EdgeCases(t *testing.T) {
 			buckets:      map[string]backend.Bucket{},
 			deleteErrors: map[string]error{"relationships": delErr},
 		}, nil)
-		if err := m.reindex(&badDelRelTxn); !stderrors.Is(err, delErr) {
+		if err := m.reindex(&badDelRelTxn); !errors.Is(err, delErr) {
 			t.Fatalf("reindex(delete relationships) = %v, want %v", err, delErr)
 		}
 
 		// reindex initRelationshipsBuckets error.
-		initRelErr := stderrors.New("create relationships failed")
+		initRelErr := errors.New("create relationships failed")
 		badInitRelTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
 			buckets:           map[string]backend.Bucket{},
 			getOrCreateErrors: map[string]error{"relationships": initRelErr},
 		}, nil)
-		if err := m.reindex(&badInitRelTxn); !stderrors.Is(err, initRelErr) {
+		if err := m.reindex(&badInitRelTxn); !errors.Is(err, initRelErr) {
 			t.Fatalf("reindex(initRelationshipsBuckets) = %v, want %v", err, initRelErr)
 		}
 	})
@@ -1720,7 +1719,7 @@ func Test_Core_Transaction_CancelledContext(t *testing.T) {
 				defer txn.teardown()
 				return tt.call(&txn)
 			})
-			if !stderrors.Is(err, context.Canceled) {
+			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("Transaction.%s(cancelled) error = %v, want context.Canceled", tt.name, err)
 			}
 		})
@@ -1730,7 +1729,7 @@ func Test_Core_Transaction_CancelledContext(t *testing.T) {
 func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 	t.Run("edit marshal failure leaves relationship indexes intact", func(t *testing.T) {
 		var (
-			marshalErr = stderrors.New("marshal failed")
+			marshalErr = errors.New("marshal failed")
 			enc        = &failingEncoder{inner: &JSONEncoder{}}
 			opts       = MakeOpts("marshal-fail", t.TempDir())
 		)
@@ -1750,7 +1749,7 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 			v.Value = "updated"
 			return nil
 		})
-		if !stderrors.Is(err, marshalErr) {
+		if !errors.Is(err, marshalErr) {
 			t.Fatalf("Update() error = %v, want %v", err, marshalErr)
 		}
 
@@ -1775,11 +1774,11 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 		m := newTestDB(t, MakeOpts("edit-errs", t.TempDir()), "users", "contacts", "groups", "tags")
 
 		in := makeTestStruct("u1", "c1", "g1", "v1")
-		if _, err := m.Put("", &in); !stderrors.Is(err, ErrEmptyEntryID) {
+		if _, err := m.Put("", &in); !errors.Is(err, ErrEmptyEntryID) {
 			t.Fatalf("Put(\"\") error = %v, want ErrEmptyEntryID", err)
 		}
 
-		if _, err := m.Update("", func(*testStruct) error { return nil }); !stderrors.Is(err, ErrEmptyEntryID) {
+		if _, err := m.Update("", func(*testStruct) error { return nil }); !errors.Is(err, ErrEmptyEntryID) {
 			t.Fatalf("Update(\"\") error = %v, want ErrEmptyEntryID", err)
 		}
 
@@ -1799,7 +1798,7 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 		}
 
 		// Failing BlockWriter in insertEntryBytes via edit.
-		bwErr := stderrors.New("blockwriter failed")
+		bwErr := errors.New("blockwriter failed")
 		entriesBkt := &mockBackendBucket{}
 		relsBkt := &mockBackendBucket{
 			subBuckets: map[string]backend.Bucket{
@@ -1817,14 +1816,14 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 			},
 		}
 		txn := makeTransaction(context.Background(), m, btxn, &failingBlockWriter{err: bwErr})
-		if _, err := txn.put([]byte("k1"), &in); !stderrors.Is(err, bwErr) {
+		if _, err := txn.put([]byte("k1"), &in); !errors.Is(err, bwErr) {
 			t.Fatalf("put with failing BlockWriter error = %v, want %v", err, bwErr)
 		}
 
 		// Bucket.Put error in insertEntryBytes.
-		putErr := stderrors.New("bucket put failed")
+		putErr := errors.New("bucket put failed")
 		entriesBkt.putErr = putErr
-		if err := txn.insertEntryBytes([]byte("k2"), []byte("{}")); !stderrors.Is(err, putErr) {
+		if err := txn.insertEntryBytes([]byte("k2"), []byte("{}")); !errors.Is(err, putErr) {
 			t.Fatalf("insertEntryBytes(putErr) error = %v, want %v", err, putErr)
 		}
 	})
@@ -1838,29 +1837,29 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 			}
 		}
 
-		cbErr := stderrors.New("stop callback")
-		if err := m.ForEach(func(string, *testStruct) error { return cbErr }, nil); !stderrors.Is(err, cbErr) {
+		cbErr := errors.New("stop callback")
+		if err := m.ForEach(func(string, *testStruct) error { return cbErr }, nil); !errors.Is(err, cbErr) {
 			t.Fatalf("ForEach(cbErr) = %v, want %v", err, cbErr)
 		}
 
-		if err := m.ForEachID(func(string) error { return cbErr }, nil); !stderrors.Is(err, cbErr) {
+		if err := m.ForEachID(func(string) error { return cbErr }, nil); !errors.Is(err, cbErr) {
 			t.Fatalf("ForEachID(cbErr) = %v, want %v", err, cbErr)
 		}
 
 		badFilterOpts := NewFilteringOpts(filters.Match("nonexistent", "x"))
-		if err := m.ForEach(func(string, *testStruct) error { return nil }, badFilterOpts); !stderrors.Is(err, ErrRelationshipNotFound) {
+		if err := m.ForEach(func(string, *testStruct) error { return nil }, badFilterOpts); !errors.Is(err, ErrRelationshipNotFound) {
 			t.Fatalf("ForEach(badFilter) = %v, want ErrRelationshipNotFound", err)
 		}
 
-		if err := m.ForEachID(func(string) error { return nil }, badFilterOpts); !stderrors.Is(err, ErrRelationshipNotFound) {
+		if err := m.ForEachID(func(string) error { return nil }, badFilterOpts); !errors.Is(err, ErrRelationshipNotFound) {
 			t.Fatalf("ForEachID(badFilter) = %v, want ErrRelationshipNotFound", err)
 		}
 
-		if _, _, err := m.AppendFiltered(nil, badFilterOpts); !stderrors.Is(err, ErrRelationshipNotFound) {
+		if _, _, err := m.AppendFiltered(nil, badFilterOpts); !errors.Is(err, ErrRelationshipNotFound) {
 			t.Fatalf("AppendFiltered(badFilter) = %v, want ErrRelationshipNotFound", err)
 		}
 
-		if _, _, err := m.AppendFilteredIDs(nil, badFilterOpts); !stderrors.Is(err, ErrRelationshipNotFound) {
+		if _, _, err := m.AppendFilteredIDs(nil, badFilterOpts); !errors.Is(err, ErrRelationshipNotFound) {
 			t.Fatalf("AppendFilteredIDs(badFilter) = %v, want ErrRelationshipNotFound", err)
 		}
 
@@ -1879,51 +1878,51 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 		m := newTestDB(t, MakeOpts("buckets-meta", t.TempDir()), "users", "contacts", "groups", "tags")
 
 		emptyTxn := makeTransaction(context.Background(), m, &mockBackendTxn{buckets: map[string]backend.Bucket{}}, nil)
-		if _, err := emptyTxn.getRelationshipBucket([]byte("users")); !stderrors.Is(err, ErrNotInitialized) {
+		if _, err := emptyTxn.getRelationshipBucket([]byte("users")); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("getRelationshipBucket(missing) = %v, want ErrNotInitialized", err)
 		}
 
-		if _, err := emptyTxn.getEntriesBucket(); !stderrors.Is(err, ErrNotInitialized) {
+		if _, err := emptyTxn.getEntriesBucket(); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("getEntriesBucket(missing) = %v, want ErrNotInitialized", err)
 		}
 
-		if _, err := emptyTxn.getBytes([]byte("id")); !stderrors.Is(err, ErrNotInitialized) {
+		if _, err := emptyTxn.getBytes([]byte("id")); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("getBytes(missing) = %v, want ErrNotInitialized", err)
 		}
 
-		if _, err := emptyTxn.exists([]byte("id")); !stderrors.Is(err, ErrNotInitialized) {
+		if _, err := emptyTxn.exists([]byte("id")); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("exists(missing) = %v, want ErrNotInitialized", err)
 		}
 
-		if err := emptyTxn.insertEntryBytes([]byte("id"), []byte("{}")); !stderrors.Is(err, ErrNotInitialized) {
+		if err := emptyTxn.insertEntryBytes([]byte("id"), []byte("{}")); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("insertEntryBytes(missing) = %v, want ErrNotInitialized", err)
 		}
 
-		if err := emptyTxn.deleteEntry([]byte("id")); !stderrors.Is(err, ErrNotInitialized) {
+		if err := emptyTxn.deleteEntry([]byte("id")); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("deleteEntry(missing) = %v, want ErrNotInitialized", err)
 		}
 
-		if _, err := emptyTxn.getMetaBucket(); !stderrors.Is(err, ErrNotInitialized) {
+		if _, err := emptyTxn.getMetaBucket(); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("getMetaBucket(missing) = %v, want ErrNotInitialized", err)
 		}
 
-		if err := emptyTxn.loadMeta(); !stderrors.Is(err, ErrNotInitialized) {
+		if err := emptyTxn.loadMeta(); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("loadMeta(missing) = %v, want ErrNotInitialized", err)
 		}
 
 		emptyTxn.setIndex(1)
-		if err := emptyTxn.saveMeta(); !stderrors.Is(err, ErrNotInitialized) {
+		if err := emptyTxn.saveMeta(); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("saveMeta(missing) = %v, want ErrNotInitialized", err)
 		}
 
-		putErr := stderrors.New("meta put failed")
+		putErr := errors.New("meta put failed")
 		metaPutTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
 			buckets: map[string]backend.Bucket{
 				"meta": &mockBackendBucket{putErr: putErr},
 			},
 		}, nil)
 		metaPutTxn.setIndex(2)
-		if err := metaPutTxn.saveMeta(); !stderrors.Is(err, putErr) {
+		if err := metaPutTxn.saveMeta(); !errors.Is(err, putErr) {
 			t.Fatalf("saveMeta(putErr) = %v, want %v", err, putErr)
 		}
 	})
@@ -1933,17 +1932,17 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 
 		// setRelationships with too many relationships.
 		emptyTxn := makeTransaction(context.Background(), m, &mockBackendTxn{buckets: map[string]backend.Bucket{}}, nil)
-		if err := emptyTxn.setRelationships(Relationships{{"a"}, {"b"}, {"c"}, {"d"}, {"e"}}, []byte("id")); !stderrors.Is(err, ErrInvalidNumberOfRelationships) {
+		if err := emptyTxn.setRelationships(Relationships{{"a"}, {"b"}, {"c"}, {"d"}, {"e"}}, []byte("id")); !errors.Is(err, ErrInvalidNumberOfRelationships) {
 			t.Fatalf("setRelationships(too many) = %v, want ErrInvalidNumberOfRelationships", err)
 		}
 
 		// setRelationships with missing relationships bucket.
-		if err := emptyTxn.setRelationships(Relationships{{"a"}}, []byte("id")); !stderrors.Is(err, ErrNotInitialized) {
+		if err := emptyTxn.setRelationships(Relationships{{"a"}}, []byte("id")); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("setRelationships(missing bucket) = %v, want ErrNotInitialized", err)
 		}
 
 		// setRelationship GetOrCreateBucket error.
-		createBktErr := stderrors.New("create rel id bucket failed")
+		createBktErr := errors.New("create rel id bucket failed")
 		relErrTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
 			buckets: map[string]backend.Bucket{
 				"relationships": &mockBackendBucket{
@@ -1955,7 +1954,7 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 				},
 			},
 		}, nil)
-		if err := relErrTxn.setRelationship([]byte("k0"), []byte("v0"), []byte("id")); !stderrors.Is(err, createBktErr) {
+		if err := relErrTxn.setRelationship([]byte("k0"), []byte("v0"), []byte("id")); !errors.Is(err, createBktErr) {
 			t.Fatalf("setRelationship(GetOrCreateBucket error) = %v, want %v", err, createBktErr)
 		}
 
@@ -1965,7 +1964,7 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 		}
 
 		// unsetRelationships error when a valid slot has non-empty ID and missing bucket.
-		if err := emptyTxn.unsetRelationships(Relationships{{"v0"}}, []byte("id")); !stderrors.Is(err, ErrNotInitialized) {
+		if err := emptyTxn.unsetRelationships(Relationships{{"v0"}}, []byte("id")); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("unsetRelationships(missing bucket) = %v, want ErrNotInitialized", err)
 		}
 
@@ -1989,7 +1988,7 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 		}
 
 		// unsetRelationship when bkt.Delete returns error.
-		bktDelErr := stderrors.New("rel delete failed")
+		bktDelErr := errors.New("rel delete failed")
 		delRelErrTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
 			buckets: map[string]backend.Bucket{
 				"relationships": &mockBackendBucket{
@@ -2003,16 +2002,16 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 				},
 			},
 		}, nil)
-		if err := delRelErrTxn.unsetRelationship([]byte("k0"), []byte("v0"), []byte("id")); !stderrors.Is(err, bktDelErr) {
+		if err := delRelErrTxn.unsetRelationship([]byte("k0"), []byte("v0"), []byte("id")); !errors.Is(err, bktDelErr) {
 			t.Fatalf("unsetRelationship(bkt.Delete error) = %v, want %v", err, bktDelErr)
 		}
 
 		// updateRelationships delta error and trailing unset error.
-		if err := emptyTxn.updateRelationships([]byte("id"), nil, Relationships{{"v0"}}); !stderrors.Is(err, ErrNotInitialized) {
+		if err := emptyTxn.updateRelationships([]byte("id"), nil, Relationships{{"v0"}}); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("updateRelationships(delta add error) = %v, want ErrNotInitialized", err)
 		}
 
-		if err := emptyTxn.updateRelationships([]byte("id"), Relationships{{"v0"}, {"v1"}}, Relationships{}); !stderrors.Is(err, ErrNotInitialized) {
+		if err := emptyTxn.updateRelationships([]byte("id"), Relationships{{"v0"}, {"v1"}}, Relationships{}); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("updateRelationships(trailing unset error) = %v, want ErrNotInitialized", err)
 		}
 
@@ -2022,7 +2021,7 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 			t.Fatalf("marshal failed: %v", err)
 		}
 
-		entryDelErr := stderrors.New("entry delete failed")
+		entryDelErr := errors.New("entry delete failed")
 		delEntryFailTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
 			buckets: map[string]backend.Bucket{
 				"entries": &mockBackendBucket{
@@ -2031,7 +2030,7 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 				},
 			},
 		}, nopBW)
-		if _, err = delEntryFailTxn.delete([]byte("id1")); !stderrors.Is(err, entryDelErr) {
+		if _, err = delEntryFailTxn.delete([]byte("id1")); !errors.Is(err, entryDelErr) {
 			t.Fatalf("delete(deleteEntry error) = %v, want %v", err, entryDelErr)
 		}
 
@@ -2043,12 +2042,12 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 				},
 			},
 		}, nopBW)
-		if _, err = delUnsetFailTxn.delete([]byte("id1")); !stderrors.Is(err, ErrNotInitialized) {
+		if _, err = delUnsetFailTxn.delete([]byte("id1")); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("delete(unsetRelationships error) = %v, want ErrNotInitialized", err)
 		}
 
 		// delete() aw.Delete failure.
-		bwDelErr := stderrors.New("bw delete failed")
+		bwDelErr := errors.New("bw delete failed")
 		delBWFailTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
 			buckets: map[string]backend.Bucket{
 				"entries": &mockBackendBucket{
@@ -2064,7 +2063,7 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 				},
 			},
 		}, &failingBlockWriter{err: bwDelErr})
-		if _, err = delBWFailTxn.delete([]byte("id1")); !stderrors.Is(err, bwDelErr) {
+		if _, err = delBWFailTxn.delete([]byte("id1")); !errors.Is(err, bwDelErr) {
 			t.Fatalf("delete(aw.Delete error) = %v, want %v", err, bwDelErr)
 		}
 	})
@@ -2136,7 +2135,7 @@ func Test_Core_Concurrent_Race(t *testing.T) {
 				switch {
 				case err == nil:
 					wroteCount.Add(1)
-				case stderrors.Is(err, errors.ErrIsClosed):
+				case errors.Is(err, ErrIsClosed):
 					return
 				default:
 					errCount.Add(1)
@@ -2164,7 +2163,7 @@ func Test_Core_Concurrent_Race(t *testing.T) {
 				switch {
 				case err == nil:
 					batchCount.Add(1)
-				case stderrors.Is(err, errors.ErrIsClosed):
+				case errors.Is(err, ErrIsClosed):
 					return
 				default:
 					errCount.Add(1)
@@ -2195,7 +2194,7 @@ func Test_Core_Concurrent_Race(t *testing.T) {
 				switch {
 				case err == nil:
 					readCount.Add(1)
-				case stderrors.Is(err, errors.ErrIsClosed):
+				case errors.Is(err, ErrIsClosed):
 					return
 				default:
 					errCount.Add(1)
@@ -2219,7 +2218,7 @@ func Test_Core_Concurrent_Race(t *testing.T) {
 				switch {
 				case err == nil:
 					getCount.Add(1)
-				case stderrors.Is(err, errors.ErrIsClosed):
+				case errors.Is(err, ErrIsClosed):
 					return
 				default:
 					errCount.Add(1)
@@ -2254,7 +2253,7 @@ func Test_Core_Concurrent_Race(t *testing.T) {
 			defer closeWG.Done()
 			if cErr := m.Close(); cErr == nil {
 				closedWins.Add(1)
-			} else if !stderrors.Is(cErr, errors.ErrIsClosed) {
+			} else if !errors.Is(cErr, ErrIsClosed) {
 				t.Errorf("concurrent Close() error = %v, want nil or ErrIsClosed", cErr)
 			}
 		}()
@@ -2265,23 +2264,23 @@ func Test_Core_Concurrent_Race(t *testing.T) {
 			if rErr := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) error {
 				_, gErr := txn.Get(seedIDs[0])
 				return gErr
-			}); rErr != nil && !stderrors.Is(rErr, errors.ErrIsClosed) {
+			}); rErr != nil && !errors.Is(rErr, ErrIsClosed) {
 				t.Errorf("concurrent late ReadTransaction error = %v, want nil or ErrIsClosed", rErr)
 			}
 
 			if tErr := m.Transaction(context.Background(), func(txn *Transaction[*testStruct]) error {
 				return nil
-			}); tErr != nil && !stderrors.Is(tErr, errors.ErrIsClosed) {
+			}); tErr != nil && !errors.Is(tErr, ErrIsClosed) {
 				t.Errorf("concurrent late Transaction error = %v, want nil or ErrIsClosed", tErr)
 			}
 
 			if bErr := m.Batch(context.Background(), func(txn *Transaction[*testStruct]) error {
 				return nil
-			}); bErr != nil && !stderrors.Is(bErr, errors.ErrIsClosed) {
+			}); bErr != nil && !errors.Is(bErr, ErrIsClosed) {
 				t.Errorf("concurrent late Batch error = %v, want nil or ErrIsClosed", bErr)
 			}
 
-			if _, gErr := m.Get(seedIDs[0]); gErr != nil && !stderrors.Is(gErr, errors.ErrIsClosed) {
+			if _, gErr := m.Get(seedIDs[0]); gErr != nil && !errors.Is(gErr, ErrIsClosed) {
 				t.Errorf("concurrent late Get error = %v, want nil or ErrIsClosed", gErr)
 			}
 		}()

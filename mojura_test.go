@@ -2,13 +2,13 @@ package mojura
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"testing"
 	"time"
 
-	"github.com/gdbu/errors"
 	"github.com/gdbu/stringset"
 	"github.com/mojura/kiroku"
 	"github.com/mojura/mojura/filters"
@@ -1985,14 +1985,12 @@ func testInit() (c *Mojura[*testStruct], err error) {
 }
 
 func testTeardown(c *Mojura[*testStruct], t interface{ Fatal(...interface{}) }) {
-	var errs errors.ErrorList
+	var closeErr error
 	if c != nil {
-		errs.Push(c.Close())
+		closeErr = c.Close()
 	}
 
-	errs.Push(os.RemoveAll(testDir))
-
-	if err := errs.Err(); err != nil {
+	if err := errors.Join(closeErr, os.RemoveAll(testDir)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -2059,21 +2057,21 @@ func (t *testStruct) GetRelationships() (r Relationships) {
 }
 
 func (t *testStruct) compare(v *testStruct) (err error) {
-	var errs errors.ErrorList
+	var errs []error
 	if v.UserID != t.UserID {
 		err = fmt.Errorf("invalid user ID, expected <%s> and received <%s>", t.UserID, v.UserID)
-		errs.Push(err)
+		errs = append(errs, err)
 	}
 
 	if v.ContactID != t.ContactID {
 		err = fmt.Errorf("invalid contact ID, expected <%s> and received <%s>", t.ContactID, v.ContactID)
-		errs.Push(err)
+		errs = append(errs, err)
 	}
 
 	if v.GroupID != t.GroupID {
 		err = fmt.Errorf("invalid group ID, expected <%s> and received <%s>", t.GroupID, v.UserID)
-		errs.Push(err)
+		errs = append(errs, err)
 	}
 
-	return errs.Err()
+	return errors.Join(errs...)
 }
