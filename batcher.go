@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"sync"
 	"time"
-
-	"github.com/gdbu/errors"
 )
 
 func newBatcher[T Value](m *Mojura[T]) (out *batcher[T]) {
@@ -136,7 +134,7 @@ func (b *batcher[T]) Append(ctx context.Context, fn TransactionFn[T]) (errC chan
 	if b.closed {
 		b.mux.Unlock()
 		errC = make(chan error, 1)
-		errC <- errors.ErrIsClosed
+		errC <- ErrIsClosed
 		close(errC)
 		return errC
 	}
@@ -183,5 +181,5 @@ func (b *batcher[T]) Close() {
 	cs := b.detachCalls()
 	b.mux.Unlock()
 
-	cs.notifyAll(errors.ErrIsClosed)
+	cs.notifyAll(ErrIsClosed)
 }

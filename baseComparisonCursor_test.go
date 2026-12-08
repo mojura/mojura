@@ -2,7 +2,7 @@ package mojura
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -972,7 +972,7 @@ func Test_baseComparisonCursor_Hardening(t *testing.T) {
 			canceledTxn, cleanup := makeCanceledTxn(txn)
 			defer cleanup()
 
-			if _, err = newBaseComparisonCursor(canceledTxn, filters.Comparison("", nil)); !stderrors.Is(err, context.Canceled) {
+			if _, err = newBaseComparisonCursor(canceledTxn, filters.Comparison("", nil)); !errors.Is(err, context.Canceled) {
 				t.Fatalf("newBaseComparisonCursor(canceled) = %v, want context.Canceled", err)
 			}
 
@@ -1097,7 +1097,7 @@ func Test_baseComparisonCursor_Hardening(t *testing.T) {
 			}
 			defer cur1.teardown()
 
-			if _, err = cur1.First(); !stderrors.Is(err, context.Canceled) {
+			if _, err = cur1.First(); !errors.Is(err, context.Canceled) {
 				t.Fatalf("First() mid-loop cancel = %v, want context.Canceled", err)
 			}
 
@@ -1117,7 +1117,7 @@ func Test_baseComparisonCursor_Hardening(t *testing.T) {
 			}
 			defer cur2.teardown()
 
-			if _, err = cur2.HasForward([]byte("00000002")); !stderrors.Is(err, context.Canceled) {
+			if _, err = cur2.HasForward([]byte("00000002")); !errors.Is(err, context.Canceled) {
 				t.Fatalf("HasForward() mid-loop cancel = %v, want context.Canceled", err)
 			}
 
@@ -1137,13 +1137,13 @@ func Test_baseComparisonCursor_Hardening(t *testing.T) {
 			}
 			defer cur3.teardown()
 
-			if _, err = cur3.HasReverse([]byte("00000000")); !stderrors.Is(err, context.Canceled) {
+			if _, err = cur3.HasReverse([]byte("00000000")); !errors.Is(err, context.Canceled) {
 				t.Fatalf("HasReverse() mid-loop cancel = %v, want context.Canceled", err)
 			}
 
 			// Callback errors on Next, Prev, SeekForward, SeekReverse.
 			var (
-				wantErr = stderrors.New("comparison failed")
+				wantErr = errors.New("comparison failed")
 				fail    bool
 				curErr  *baseComparisonCursor[*testStruct]
 			)
@@ -1165,7 +1165,7 @@ func Test_baseComparisonCursor_Hardening(t *testing.T) {
 			}
 
 			fail = true
-			if _, err = curErr.Next(); !stderrors.Is(err, wantErr) {
+			if _, err = curErr.Next(); !errors.Is(err, wantErr) {
 				t.Fatalf("Next() callback err = %v, want %v", err, wantErr)
 			}
 
@@ -1175,15 +1175,15 @@ func Test_baseComparisonCursor_Hardening(t *testing.T) {
 			}
 
 			fail = true
-			if _, err = curErr.Prev(); !stderrors.Is(err, wantErr) {
+			if _, err = curErr.Prev(); !errors.Is(err, wantErr) {
 				t.Fatalf("Prev() callback err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = curErr.SeekForward(nil, []byte("00000000")); !stderrors.Is(err, wantErr) {
+			if _, err = curErr.SeekForward(nil, []byte("00000000")); !errors.Is(err, wantErr) {
 				t.Fatalf("SeekForward() callback err = %v, want %v", err, wantErr)
 			}
 
-			if _, err = curErr.SeekReverse(nil, []byte("00000002")); !stderrors.Is(err, wantErr) {
+			if _, err = curErr.SeekReverse(nil, []byte("00000002")); !errors.Is(err, wantErr) {
 				t.Fatalf("SeekReverse() callback err = %v, want %v", err, wantErr)
 			}
 

@@ -3,7 +3,7 @@ package mojura
 import (
 	"bytes"
 	"context"
-	stderrors "errors"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gdbu/errors"
 	"github.com/mojura/backend"
 	"github.com/mojura/enkodo"
 	"github.com/mojura/kiroku"
@@ -113,7 +112,7 @@ func Test_Batcher_MaxBatchCalls(t *testing.T) {
 }
 
 func Test_Batcher_RetryBatchFail(t *testing.T) {
-	sentinelErr := errors.Error("sentinel batch failure")
+	sentinelErr := errors.New("sentinel batch failure")
 
 	t.Run("retry true with error", func(t *testing.T) {
 		opts := MakeOpts("test", t.TempDir())
@@ -178,7 +177,7 @@ func Test_Batcher_RetryBatchFail(t *testing.T) {
 			t.Fatalf("call 0 error = %v, want nil", errs[0])
 		}
 
-		if !stderrors.Is(errs[1], sentinelErr) {
+		if !errors.Is(errs[1], sentinelErr) {
 			t.Fatalf("call 1 error = %v, want %v", errs[1], sentinelErr)
 		}
 
@@ -339,7 +338,7 @@ func Test_Batcher_RetryBatchFail(t *testing.T) {
 			t.Fatal("batch calls timed out")
 		}
 
-		if !stderrors.Is(errs[0], sentinelErr) {
+		if !errors.Is(errs[0], sentinelErr) {
 			t.Fatalf("call 0 error = %v, want wrapped %v", errs[0], sentinelErr)
 		}
 
@@ -347,7 +346,7 @@ func Test_Batcher_RetryBatchFail(t *testing.T) {
 			t.Fatalf("call 0 error = %v, expected wrapped error rather than bare sentinel", errs[0])
 		}
 
-		if !stderrors.Is(errs[1], sentinelErr) {
+		if !errors.Is(errs[1], sentinelErr) {
 			t.Fatalf("call 1 error = %v, want %v", errs[1], sentinelErr)
 		}
 
@@ -432,7 +431,7 @@ func Test_Batcher_ContextCancellation(t *testing.T) {
 		t.Fatalf("call 0 error = %v, want nil", errs[0])
 	}
 
-	if !stderrors.Is(errs[1], context.Canceled) {
+	if !errors.Is(errs[1], context.Canceled) {
 		t.Fatalf("call 1 error = %v, want context.Canceled", errs[1])
 	}
 
@@ -476,7 +475,7 @@ func Test_Batcher_CloseAndMirror(t *testing.T) {
 
 		select {
 		case err := <-errCh:
-			if !stderrors.Is(err, errors.ErrIsClosed) {
+			if !errors.Is(err, ErrIsClosed) {
 				t.Fatalf("pending Batch error = %v, want ErrIsClosed", err)
 			}
 		case <-time.After(time.Second):
@@ -489,13 +488,13 @@ func Test_Batcher_CloseAndMirror(t *testing.T) {
 
 		if err := m.Batch(context.Background(), func(txn *Transaction[*testStruct]) error {
 			return nil
-		}); !stderrors.Is(err, errors.ErrIsClosed) {
+		}); !errors.Is(err, ErrIsClosed) {
 			t.Fatalf("post-Close Batch error = %v, want ErrIsClosed", err)
 		}
 
 		if err := <-m.b.Append(context.Background(), func(txn *Transaction[*testStruct]) error {
 			return nil
-		}); !stderrors.Is(err, errors.ErrIsClosed) {
+		}); !errors.Is(err, ErrIsClosed) {
 			t.Fatalf("post-Close batcher.Append error = %v, want ErrIsClosed", err)
 		}
 	})
@@ -508,7 +507,7 @@ func Test_Batcher_CloseAndMirror(t *testing.T) {
 		err := m.Batch(context.Background(), func(txn *Transaction[*testStruct]) error {
 			return nil
 		})
-		if !stderrors.Is(err, ErrMirrorCannotPerformWriteActions) {
+		if !errors.Is(err, ErrMirrorCannotPerformWriteActions) {
 			t.Fatalf("mirror Batch error = %v, want ErrMirrorCannotPerformWriteActions", err)
 		}
 	})
@@ -596,7 +595,7 @@ func Test_Mojura_SnapshotAndMirrorPurge(t *testing.T) {
 
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err = primary.Snapshot(cancelledCtx); !stderrors.Is(err, context.Canceled) {
+	if err = primary.Snapshot(cancelledCtx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Snapshot(cancelledCtx) error = %v, want context.Canceled", err)
 	}
 
@@ -697,7 +696,7 @@ func Test_Mojura_SnapshotAndMirrorPurge(t *testing.T) {
 		t.Fatalf("mirror.Exists(%q) after snapshot = (%v, %v), want (false, nil)", c2.ID, ok, err)
 	}
 
-	if _, err = mirror.Get(c2.ID); !stderrors.Is(err, ErrEntryNotFound) {
+	if _, err = mirror.Get(c2.ID); !errors.Is(err, ErrEntryNotFound) {
 		t.Fatalf("mirror.Get(%q) after snapshot error = %v, want ErrEntryNotFound", c2.ID, err)
 	}
 
@@ -814,43 +813,43 @@ func Test_Wrappers_And_NopBlockWriter(t *testing.T) {
 			{name: "zero-value", rw: &zeroRW},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				if _, err := tc.rw.Exists("id"); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, err := tc.rw.Exists("id"); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("Exists error = %v, want ErrIsClosed", err)
 				}
 
-				if _, err := tc.rw.Get("id"); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, err := tc.rw.Get("id"); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("Get error = %v, want ErrIsClosed", err)
 				}
 
-				if _, _, err := tc.rw.GetFiltered(nil); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, _, err := tc.rw.GetFiltered(nil); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("GetFiltered error = %v, want ErrIsClosed", err)
 				}
 
-				if _, _, err := tc.rw.GetFilteredIDs(nil); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, _, err := tc.rw.GetFilteredIDs(nil); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("GetFilteredIDs error = %v, want ErrIsClosed", err)
 				}
 
-				if _, _, err := tc.rw.AppendFiltered(nil, nil); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, _, err := tc.rw.AppendFiltered(nil, nil); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("AppendFiltered error = %v, want ErrIsClosed", err)
 				}
 
-				if _, _, err := tc.rw.AppendFilteredIDs(nil, nil); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, _, err := tc.rw.AppendFilteredIDs(nil, nil); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("AppendFilteredIDs error = %v, want ErrIsClosed", err)
 				}
 
-				if _, err := tc.rw.GetFirst(nil); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, err := tc.rw.GetFirst(nil); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("GetFirst error = %v, want ErrIsClosed", err)
 				}
 
-				if _, err := tc.rw.GetLast(nil); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, err := tc.rw.GetLast(nil); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("GetLast error = %v, want ErrIsClosed", err)
 				}
 
-				if err := tc.rw.ForEach(func(string, *testStruct) error { return nil }, nil); !stderrors.Is(err, errors.ErrIsClosed) {
+				if err := tc.rw.ForEach(func(string, *testStruct) error { return nil }, nil); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("ForEach error = %v, want ErrIsClosed", err)
 				}
 
-				if err := tc.rw.ForEachID(func(string) error { return nil }, nil); !stderrors.Is(err, errors.ErrIsClosed) {
+				if err := tc.rw.ForEachID(func(string) error { return nil }, nil); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("ForEachID error = %v, want ErrIsClosed", err)
 				}
 			})
@@ -872,19 +871,19 @@ func Test_Wrappers_And_NopBlockWriter(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				v := makeTestStruct("u", "c", "g", "v")
-				if _, err := tc.ww.New(&v); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, err := tc.ww.New(&v); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("New error = %v, want ErrIsClosed", err)
 				}
 
-				if _, err := tc.ww.Put("id", &v); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, err := tc.ww.Put("id", &v); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("Put error = %v, want ErrIsClosed", err)
 				}
 
-				if _, err := tc.ww.Update("id", func(s *testStruct) error { return nil }); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, err := tc.ww.Update("id", func(s *testStruct) error { return nil }); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("Update error = %v, want ErrIsClosed", err)
 				}
 
-				if _, err := tc.ww.Delete("id"); !stderrors.Is(err, errors.ErrIsClosed) {
+				if _, err := tc.ww.Delete("id"); !errors.Is(err, ErrIsClosed) {
 					t.Fatalf("Delete error = %v, want ErrIsClosed", err)
 				}
 			})
@@ -1084,11 +1083,11 @@ func Test_Transaction_PublicMethods(t *testing.T) {
 			t.Fatalf("txn.GetLast(u1) = (%v, %v), want ID %q", last, err, id2)
 		}
 
-		if _, err = txn.GetFirst(NewFilteringOpts(filters.Match("users", "no-such-user"))); !stderrors.Is(err, ErrEntryNotFound) {
+		if _, err = txn.GetFirst(NewFilteringOpts(filters.Match("users", "no-such-user"))); !errors.Is(err, ErrEntryNotFound) {
 			t.Fatalf("txn.GetFirst(missing) error = %v, want ErrEntryNotFound", err)
 		}
 
-		if _, err = txn.GetLast(NewFilteringOpts(filters.Match("users", "no-such-user"))); !stderrors.Is(err, ErrEntryNotFound) {
+		if _, err = txn.GetLast(NewFilteringOpts(filters.Match("users", "no-such-user"))); !errors.Is(err, ErrEntryNotFound) {
 			t.Fatalf("txn.GetLast(missing) error = %v, want ErrEntryNotFound", err)
 		}
 
@@ -1134,7 +1133,7 @@ func Test_Batcher_CallbackErrIsClosed(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			errs[1] = m.Batch(context.Background(), func(txn *Transaction[*testStruct]) error {
-				return errors.ErrIsClosed
+				return ErrIsClosed
 			})
 		}()
 		waitForBatchQueueCount(t, m, 2)
@@ -1158,7 +1157,7 @@ func Test_Batcher_CallbackErrIsClosed(t *testing.T) {
 			t.Fatalf("errs[0] = %v, want nil", errs[0])
 		}
 
-		if !stderrors.Is(errs[1], errors.ErrIsClosed) {
+		if !errors.Is(errs[1], ErrIsClosed) {
 			t.Fatalf("errs[1] = %v, want ErrIsClosed", errs[1])
 		}
 
@@ -1201,17 +1200,17 @@ func Test_Batcher_CallbackErrIsClosed(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			errs[1] = m.Batch(context.Background(), func(txn *Transaction[*testStruct]) error {
-				return errors.ErrIsClosed
+				return ErrIsClosed
 			})
 		}()
 
 		wg.Wait()
 
-		if errs[0] == nil || errs[0] == errors.ErrIsClosed || !strings.Contains(errs[0].Error(), "error occurred within batch") {
+		if errs[0] == nil || errs[0] == ErrIsClosed || !strings.Contains(errs[0].Error(), "error occurred within batch") {
 			t.Fatalf("errs[0] = %v, want wrapped batch error", errs[0])
 		}
 
-		if !stderrors.Is(errs[1], errors.ErrIsClosed) {
+		if !errors.Is(errs[1], ErrIsClosed) {
 			t.Fatalf("errs[1] = %v, want ErrIsClosed", errs[1])
 		}
 	})
@@ -1286,7 +1285,7 @@ func Test_Mojura_MirrorInitAndDrain(t *testing.T) {
 
 		if err := m.importTransaction(context.Background(), func(txn *Transaction[*testStruct]) error {
 			return nil
-		}); !stderrors.Is(err, errors.ErrIsClosed) {
+		}); !errors.Is(err, ErrIsClosed) {
 			t.Fatalf("importTransaction() after Close() = %v, want ErrIsClosed", err)
 		}
 	})
@@ -1304,7 +1303,7 @@ func Test_Mojura_Reindex_CancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := m.Reindex(ctx); !stderrors.Is(err, context.Canceled) {
+	if err := m.Reindex(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Reindex(cancelled) = %v, want context.Canceled", err)
 	}
 
@@ -1384,7 +1383,7 @@ func Test_Mojura_ProcessBlock_EdgeCases(t *testing.T) {
 					t.Fatalf("processBlock() error = %q, want substring %q", err.Error(), tt.wantContains)
 				}
 
-				if tt.wantSentinel != nil && !stderrors.Is(err, tt.wantSentinel) {
+				if tt.wantSentinel != nil && !errors.Is(err, tt.wantSentinel) {
 					t.Fatalf("processBlock() error = %v, want sentinel %v", err, tt.wantSentinel)
 				}
 			})
@@ -1410,7 +1409,7 @@ func Test_Mojura_ProcessBlock_EdgeCases(t *testing.T) {
 		}
 
 		// deleteEntry failure during TypeDelete when entry does not exist (ErrEntryNotFound) or exists.
-		delErr := stderrors.New("delete entry failed")
+		delErr := errors.New("delete entry failed")
 		delMissingBkt := encodeTestAction(t, action.Action{Type: action.TypeDelete, Key: []byte("missing-bkt")})
 		missingTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
 			buckets: map[string]backend.Bucket{
@@ -1418,7 +1417,7 @@ func Test_Mojura_ProcessBlock_EdgeCases(t *testing.T) {
 			},
 		}, nil)
 		err = missingTxn.processBlock(delMissingBkt)
-		if !stderrors.Is(err, delErr) || !strings.Contains(err.Error(), "error deleting entry <missing-bkt>:") {
+		if !errors.Is(err, delErr) || !strings.Contains(err.Error(), "error deleting entry <missing-bkt>:") {
 			t.Fatalf("processBlock(TypeDelete deleteEntry error) = %v, want wrapped %v", err, delErr)
 		}
 
@@ -1437,7 +1436,7 @@ func Test_Mojura_ProcessBlock_EdgeCases(t *testing.T) {
 		}, nil)
 		delValid := encodeTestAction(t, action.Action{Type: action.TypeDelete, Key: []byte("id-1")})
 		err = noRelTxn.processBlock(delValid)
-		if !stderrors.Is(err, ErrNotInitialized) || !strings.Contains(err.Error(), "error unsetting relationships <id-1>:") {
+		if !errors.Is(err, ErrNotInitialized) || !strings.Contains(err.Error(), "error unsetting relationships <id-1>:") {
 			t.Fatalf("processBlock(TypeDelete missing relationships bucket) = %v, want ErrNotInitialized", err)
 		}
 	})
@@ -1482,7 +1481,7 @@ func Test_Mojura_OnImport_And_ImportReader_Errors(t *testing.T) {
 		// Snapshot purge failure inside importReader.
 		badPurgeTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
 			buckets:      map[string]backend.Bucket{},
-			deleteErrors: map[string]error{"entries": stderrors.New("purge fail")},
+			deleteErrors: map[string]error{"entries": errors.New("purge fail")},
 		}, nil)
 		if err = m.importReader(&badPurgeTxn, kiroku.TypeSnapshot, reader); err == nil || !strings.Contains(err.Error(), "purge fail") {
 			t.Fatalf("importReader(TypeSnapshot purge error) = %v, want purge fail", err)
@@ -1493,7 +1492,7 @@ func Test_Mojura_OnImport_And_ImportReader_Errors(t *testing.T) {
 			t.Fatalf("Close() failed: %v", err)
 		}
 
-		if err = m.onImport(kiroku.TypeChunk, reader); !stderrors.Is(err, errors.ErrIsClosed) {
+		if err = m.onImport(kiroku.TypeChunk, reader); !errors.Is(err, ErrIsClosed) {
 			t.Fatalf("onImport(closed) = %v, want ErrIsClosed", err)
 		}
 	})

@@ -3,7 +3,6 @@ package mojura
 import (
 	"bytes"
 
-	"github.com/gdbu/errors"
 	"github.com/mojura/backend"
 	"github.com/mojura/mojura/filters"
 )
@@ -244,7 +243,7 @@ func (c *comparisonCursor[T]) prevUntilMatch(entryID []byte) (matchingEntryID []
 
 func (c *comparisonCursor[T]) isDone() (err error) {
 	if c == nil || c.txn == nil || c.txn.cc == nil {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	return c.txn.cc.isDone()

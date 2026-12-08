@@ -180,7 +180,7 @@ before depending on exact snapshot replacement or mirror consistency.
 ## Lifecycle
 
 Close each database after its callers finish and check the returned error. A second
-`Close` returns `github.com/gdbu/errors.ErrIsClosed`. Wrappers do not own their
+`Close` returns `ErrIsClosed`. Wrappers do not own their
 database. Constructor failures do not consistently release resources acquired
 before the failure, and `Close` does not drain pending batches. Coordinate shutdown
 with transactions, batches, maintenance, and import work; the current implementation

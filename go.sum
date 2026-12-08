@@ -1,9 +1,5 @@
-github.com/edsrzf/mmap-go v1.2.0 h1:hXLYlkbaPzt1SaQk+anYwKSRNhufIDCchSPkUD6dD84=
-github.com/edsrzf/mmap-go v1.2.0/go.mod h1:19H/e8pUPLicwkyNgOykDXkJ9F0MHE+Z52B8EIth78Q=
 github.com/gdbu/bolt v1.4.0 h1:y0KmQLexHzWrpx3vdmqsFdgyRBKze/6jir9/y6Qw2Ig=
 github.com/gdbu/bolt v1.4.0/go.mod h1:VxXGB8ehMDPaJIu3txG1PboAODVQu1mVDDN8i9FBVUU=
-github.com/gdbu/errors v0.5.0 h1:Eind/t7U7V8ALS9U5BGl4Sgf/o4OrAZHYXvZO33Hbd0=
-github.com/gdbu/errors v0.5.0/go.mod h1:npjb1xcBE8Z692We7B/woYfmYpfOQj/alXNXZ3TT2YQ=
 github.com/gdbu/stopwatch v0.5.0 h1:iaLbkvlH9nYjXgz11/QrER/Z7hOKgAd9pzGIpqVFtAM=
 github.com/gdbu/stopwatch v0.5.0/go.mod h1:XeShFhlO3R3PNuOHKMe7zR5U1TnEaY0VoIYRmRQ/ZT8=
 github.com/gdbu/stringset v0.4.0 h1:ZMSMm2xeHO1AQKKe3NxE/PJARuhJahc2pJWJJ4mNePc=
@@ -12,10 +8,10 @@ github.com/mojura-backends/bolt v0.2.1 h1:eqSRKqE3FD3TrYSP2Ocl1+/PrwNkyguEHA/r6E
 github.com/mojura-backends/bolt v0.2.1/go.mod h1:+KjtCS4OuLbID3MO9jRs2EFMBwY/S5KS3YX4MTL6mxQ=
 github.com/mojura/backend v0.2.1 h1:IvyZeWcAAu8TZ1u3cB5+9WtA0NbWbAsf5iymuDQ8LBs=
 github.com/mojura/backend v0.2.1/go.mod h1:JasOEo8h+g7kp7qybW3K3F7qtcITeknVo27tSOibD6c=
-github.com/mojura/enkodo v0.6.1 h1:sVCgAjyQhI1bGRhQy/pRQtKjr2szElgvx0a2TwcdU7w=
-github.com/mojura/enkodo v0.6.1/go.mod h1:anUBJX4KuHLU1T+yytnGFrfQyye1dNHYpjWOAq2xvzI=
-github.com/mojura/kiroku v0.18.1 h1:NMT9StRt+mEOFCnCPiqqX+nwKawu0Q06xVFy4yxdunw=
-github.com/mojura/kiroku v0.18.1/go.mod h1:JvAo+ysYg5Lm1HqAVzV7CppvWa5bMg7iXcrM0OXrsDA=
+github.com/mojura/enkodo v1.0.0 h1:OUzr+WtZSQ+SfH7oobsqN4eJ7XbWLcV7KqjOO6NKoJk=
+github.com/mojura/enkodo v1.0.0/go.mod h1:C7QYEVX+seeck7X3/QgrrcRUOu3seuZ1ptF61q6vojk=
+github.com/mojura/kiroku v1.0.1 h1:Vh5230ydkBQ2XQk1O2SukcNjJw0eXTyDZeedl3JKAq4=
+github.com/mojura/kiroku v1.0.1/go.mod h1:a1T+1QsIMLo1ZD0sXEuPVMp2+YGj1eMxxabA6v/9ty0=
 golang.org/x/sys v0.0.0-20201207223542-d4d67f95c62d/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
-golang.org/x/sys v0.40.0 h1:DBZZqJ2Rkml6QMQsZywtnjnnGvHza6BTfYFWY9kjEWQ=
-golang.org/x/sys v0.40.0/go.mod h1:OgkHotnGiDImocRcuBABYBEXf8A9a87e/uXjp9XT3ks=
+golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=

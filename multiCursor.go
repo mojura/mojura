@@ -1,7 +1,5 @@
 package mojura
 
-import "github.com/gdbu/errors"
-
 var _ Cursor[*Entry] = &multiCursor[*Entry]{}
 
 func newMultiCursor[T Value](txn *Transaction[T], fs []Filter) (c Cursor[T], err error) {
@@ -21,7 +19,7 @@ type multiCursor[T Value] struct {
 
 func (c *multiCursor[T]) isDone() (err error) {
 	if c == nil || c.txn == nil || c.txn.cc == nil || c.mid == nil {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	return c.txn.cc.isDone()

@@ -3,7 +3,6 @@ package mojura
 import (
 	"strings"
 
-	"github.com/gdbu/errors"
 	"github.com/mojura/backend"
 )
 
@@ -29,7 +28,7 @@ type baseCursor[T Value] struct {
 
 func (c *baseCursor[T]) isDone() (err error) {
 	if c == nil || c.txn == nil || c.txn.cc == nil {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	return c.txn.cc.isDone()

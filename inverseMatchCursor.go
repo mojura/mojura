@@ -3,7 +3,6 @@ package mojura
 import (
 	"bytes"
 
-	"github.com/gdbu/errors"
 	"github.com/mojura/backend"
 	"github.com/mojura/mojura/filters"
 )
@@ -189,7 +188,7 @@ func (c *inverseMatchCursor[T]) setPrevCursor() (err error) {
 
 func (c *inverseMatchCursor[T]) isDone() (err error) {
 	if c == nil || c.txn == nil || c.txn.cc == nil {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	return c.txn.cc.isDone()

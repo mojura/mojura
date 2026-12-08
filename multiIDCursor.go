@@ -1,7 +1,5 @@
 package mojura
 
-import "github.com/gdbu/errors"
-
 var _ IDCursor = &multiIDCursor[*Entry]{}
 
 func newMultiIDCursor[T Value](txn *Transaction[T], fs []Filter) (mp *multiIDCursor[T], err error) {
@@ -42,7 +40,7 @@ type multiIDCursor[T Value] struct {
 
 func (c *multiIDCursor[T]) isDone() (err error) {
 	if c == nil || c.txn == nil || c.txn.cc == nil {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	return c.txn.cc.isDone()
