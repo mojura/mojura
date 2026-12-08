@@ -132,19 +132,6 @@ func (t *Transaction[T]) exists(entryID []byte) (ok bool, err error) {
 	return len(bs) > 0, nil
 }
 
-func (t *Transaction[T]) insertEntry(entryID []byte, val T) (err error) {
-	if err = t.cc.isDone(); err != nil {
-		return err
-	}
-
-	var bs []byte
-	if bs, err = t.m.marshal(val); err != nil {
-		return err
-	}
-
-	return t.insertEntryBytes(entryID, bs)
-}
-
 func (t *Transaction[T]) insertEntryBytes(entryID, bs []byte) (err error) {
 	if err = t.cc.isDone(); err != nil {
 		return err

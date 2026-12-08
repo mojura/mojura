@@ -1,6 +1,7 @@
 package mojura
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/gdbu/errors"
+	"github.com/mojura/backend"
+	"github.com/mojura/enkodo"
 	"github.com/mojura/kiroku"
 	"github.com/mojura/mojura/action"
 	"github.com/mojura/mojura/filters"
@@ -1309,4 +1312,189 @@ func Test_Mojura_Reindex_CancelledContext(t *testing.T) {
 	if err != nil || got.ID != item.ID {
 		t.Fatalf("GetFirst() after cancelled Reindex = (%v, %v), want ID %q", got, err, item.ID)
 	}
+}
+
+func encodeTestAction(t *testing.T, a action.Action) (block kiroku.Block) {
+	t.Helper()
+
+	var buf bytes.Buffer
+	if err := enkodo.NewWriter(&buf).Encode(&a); err != nil {
+		t.Fatalf("Encode(action) failed: %v", err)
+	}
+
+	return buf.Bytes()
+}
+
+func Test_Mojura_ProcessBlock_EdgeCases(t *testing.T) {
+	t.Run("corrupt block TypeUnset unknown type and write errors", func(t *testing.T) {
+		m := newTestDB(t, MakeOpts("proc-block", t.TempDir()), "users", "contacts", "groups", "tags")
+
+		type testcase struct {
+			name         string
+			block        kiroku.Block
+			wantErr      bool
+			wantContains string
+			wantSentinel error
+		}
+
+		var tests = []testcase{
+			{
+				name:         "corrupt enkodo block",
+				block:        kiroku.Block{0x01},
+				wantErr:      true,
+				wantContains: "error decoding action:",
+			},
+			{
+				name:  "TypeUnset is ignored",
+				block: encodeTestAction(t, action.Action{Type: action.TypeUnset, Key: []byte("k1")}),
+			},
+			{
+				name:  "unknown action type is ignored",
+				block: encodeTestAction(t, action.Action{Type: action.Type(99), Key: []byte("k1")}),
+			},
+			{
+				name:         "TypeWrite corrupt value bytes",
+				block:        encodeTestAction(t, action.Action{Type: action.TypeWrite, Key: []byte("k1"), Value: []byte("{bad-json")}),
+				wantErr:      true,
+				wantContains: "error getting new value from bytes:",
+			},
+			{
+				name:         "TypeWrite empty key fails put",
+				block:        encodeTestAction(t, action.Action{Type: action.TypeWrite, Key: nil, Value: []byte(`{"value":"v"}`)}),
+				wantErr:      true,
+				wantContains: "error putting entry <>:",
+				wantSentinel: ErrEmptyEntryID,
+			},
+			{
+				name:  "TypeDelete missing entry succeeds",
+				block: encodeTestAction(t, action.Action{Type: action.TypeDelete, Key: []byte("does-not-exist")}),
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				err := m.importTransaction(context.Background(), func(txn *Transaction[*testStruct]) error {
+					return txn.processBlock(tt.block)
+				})
+				if (err != nil) != tt.wantErr {
+					t.Fatalf("processBlock() error = %v, wantErr = %v", err, tt.wantErr)
+				}
+
+				if tt.wantContains != "" && !strings.Contains(err.Error(), tt.wantContains) {
+					t.Fatalf("processBlock() error = %q, want substring %q", err.Error(), tt.wantContains)
+				}
+
+				if tt.wantSentinel != nil && !stderrors.Is(err, tt.wantSentinel) {
+					t.Fatalf("processBlock() error = %v, want sentinel %v", err, tt.wantSentinel)
+				}
+			})
+		}
+	})
+
+	t.Run("TypeDelete corrupt existing value deleteEntry and unsetRelationships failures", func(t *testing.T) {
+		m := newTestDB(t, MakeOpts("proc-del-errs", t.TempDir()), "users", "contacts", "groups", "tags")
+
+		// Corrupt entry bytes -> t.get returns unmarshal error.
+		if err := m.db.Transaction(func(btxn backend.Transaction) error {
+			return btxn.GetBucket(entriesBktKey).Put([]byte("corrupt-del"), []byte("{not-json"))
+		}); err != nil {
+			t.Fatalf("seeding corrupt entry failed: %v", err)
+		}
+
+		delCorrupt := encodeTestAction(t, action.Action{Type: action.TypeDelete, Key: []byte("corrupt-del")})
+		err := m.importTransaction(context.Background(), func(txn *Transaction[*testStruct]) error {
+			return txn.processBlock(delCorrupt)
+		})
+		if err == nil || !strings.Contains(err.Error(), "error getting entry <corrupt-del>:") {
+			t.Fatalf("processBlock(TypeDelete corrupt) = %v, want get entry error", err)
+		}
+
+		// deleteEntry failure during TypeDelete when entry does not exist (ErrEntryNotFound) or exists.
+		delErr := stderrors.New("delete entry failed")
+		delMissingBkt := encodeTestAction(t, action.Action{Type: action.TypeDelete, Key: []byte("missing-bkt")})
+		missingTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
+			buckets: map[string]backend.Bucket{
+				"entries": &mockBackendBucket{deleteErr: delErr},
+			},
+		}, nil)
+		err = missingTxn.processBlock(delMissingBkt)
+		if !stderrors.Is(err, delErr) || !strings.Contains(err.Error(), "error deleting entry <missing-bkt>:") {
+			t.Fatalf("processBlock(TypeDelete deleteEntry error) = %v, want wrapped %v", err, delErr)
+		}
+
+		// Missing relationships bucket during TypeDelete unsetRelationships.
+		validBytes, err := m.marshal(newTestStruct("u1", "c1", "g1", "val"))
+		if err != nil {
+			t.Fatalf("marshal failed: %v", err)
+		}
+
+		noRelTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
+			buckets: map[string]backend.Bucket{
+				"entries": &mockBackendBucket{
+					data: map[string][]byte{"id-1": validBytes},
+				},
+			},
+		}, nil)
+		delValid := encodeTestAction(t, action.Action{Type: action.TypeDelete, Key: []byte("id-1")})
+		err = noRelTxn.processBlock(delValid)
+		if !stderrors.Is(err, ErrNotInitialized) || !strings.Contains(err.Error(), "error unsetting relationships <id-1>:") {
+			t.Fatalf("processBlock(TypeDelete missing relationships bucket) = %v, want ErrNotInitialized", err)
+		}
+	})
+}
+
+func Test_Mojura_OnImport_And_ImportReader_Errors(t *testing.T) {
+	t.Run("importReader snapshot purge error and corrupt block error", func(t *testing.T) {
+		var (
+			dbDir  = t.TempDir()
+			called bool
+			dbOpts = MakeOpts("import-db", dbDir)
+		)
+
+		dbOpts.IsMirror = true
+		dbOpts.OnImport = func(kiroku.Type, *action.Reader) {
+			called = true
+		}
+
+		m := newTestDB(t, dbOpts, "users", "contacts", "groups", "tags")
+
+		// Encode a block with invalid entry JSON inside a valid kiroku stream.
+		var buf bytes.Buffer
+		badBlock := encodeTestAction(t, action.Action{
+			Type:  action.TypeWrite,
+			Key:   []byte("k1"),
+			Value: []byte("{bad-json"),
+		})
+		if err := enkodo.NewWriter(&buf).Encode(badBlock); err != nil {
+			t.Fatalf("Encode(kiroku.Block) failed: %v", err)
+		}
+
+		reader := kiroku.NewReader(bytes.NewReader(buf.Bytes()))
+		err := m.onImport(kiroku.TypeChunk, reader)
+		if err == nil || !strings.Contains(err.Error(), "Mojura.importReader(): error during r.ForEach:") {
+			t.Fatalf("onImport(corrupt block) error = %v, want importReader r.ForEach error", err)
+		}
+
+		if called {
+			t.Fatal("OnImport callback should not be invoked when importReader fails")
+		}
+
+		// Snapshot purge failure inside importReader.
+		badPurgeTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
+			buckets:      map[string]backend.Bucket{},
+			deleteErrors: map[string]error{"entries": stderrors.New("purge fail")},
+		}, nil)
+		if err = m.importReader(&badPurgeTxn, kiroku.TypeSnapshot, reader); err == nil || !strings.Contains(err.Error(), "purge fail") {
+			t.Fatalf("importReader(TypeSnapshot purge error) = %v, want purge fail", err)
+		}
+
+		// onImport when dbClosed is true returns ErrIsClosed.
+		if err = m.Close(); err != nil {
+			t.Fatalf("Close() failed: %v", err)
+		}
+
+		if err = m.onImport(kiroku.TypeChunk, reader); !stderrors.Is(err, errors.ErrIsClosed) {
+			t.Fatalf("onImport(closed) = %v, want ErrIsClosed", err)
+		}
+	})
 }
