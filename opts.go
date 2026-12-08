@@ -1,10 +1,10 @@
 package mojura
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
-	"github.com/gdbu/errors"
 	"github.com/mojura-backends/bolt"
 	"github.com/mojura/backend"
 	"github.com/mojura/kiroku"
@@ -22,9 +22,9 @@ const (
 	DefaultIndexLength = 8
 )
 
-const (
+var (
 	// ErrEmptyEncoder is a legacy sentinel; a nil Encoder currently selects JSON.
-	ErrEmptyEncoder = errors.Error("invalid encoder, cannot be empty")
+	ErrEmptyEncoder = errors.New("invalid encoder, cannot be empty")
 )
 
 var defaultOpts = Opts{

@@ -2,7 +2,7 @@ package mojura
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -10,41 +10,41 @@ import (
 
 	"github.com/gdbu/stopwatch"
 
-	"github.com/gdbu/errors"
-
 	"github.com/mojura/backend"
 	"github.com/mojura/kiroku"
 	"github.com/mojura/mojura/action"
 )
 
-const (
-	// ErrNotInitialized is returned when a service has not been properly initialized
-	ErrNotInitialized = errors.Error("service has not been properly initialized")
+var (
+	// ErrIsClosed is returned when an action is performed on a closed service.
+	ErrIsClosed = errors.New("cannot perform action, service is closed")
+	// ErrNotInitialized is returned when a service has not been properly initialized.
+	ErrNotInitialized = errors.New("service has not been properly initialized")
 	// ErrRelationshipNotFound is returned when an index key is not available.
-	ErrRelationshipNotFound = errors.Error("relationship was not found")
-	// ErrEntryNotFound is returned when an entry is not available for the given ID
-	ErrEntryNotFound = errors.Error("entry was not found")
+	ErrRelationshipNotFound = errors.New("relationship was not found")
+	// ErrEntryNotFound is returned when an entry is not available for the given ID.
+	ErrEntryNotFound = errors.New("entry was not found")
 	// ErrEndOfEntries is a legacy sentinel. Current cursors return Break on exhaustion.
-	ErrEndOfEntries = errors.Error("end of entries")
+	ErrEndOfEntries = errors.New("end of entries")
 	// ErrInvalidNumberOfRelationships reports a mismatch between constructor keys and zero-value relationship slots.
-	ErrInvalidNumberOfRelationships = errors.Error("invalid number of relationships")
+	ErrInvalidNumberOfRelationships = errors.New("invalid number of relationships")
 	// ErrInvalidType is a legacy sentinel with no current return path.
-	ErrInvalidType = errors.Error("invalid type encountered, please check generators")
+	ErrInvalidType = errors.New("invalid type encountered, please check generators")
 	// ErrInvalidEntries is a legacy sentinel from the removed GetByRelationship API.
-	ErrInvalidEntries = errors.Error("invalid entries, slice expected")
+	ErrInvalidEntries = errors.New("invalid entries, slice expected")
 	// ErrEmptyFilters is returned by internal multi-cursor construction for an empty filter list.
 	// Public queries with no filters use an unfiltered cursor instead.
-	ErrEmptyFilters = errors.Error("invalid relationship pairs, cannot be empty")
-	// ErrContextCancelled is returned when a transaction ends early from context
-	ErrContextCancelled = errors.Error("context cancelled")
+	ErrEmptyFilters = errors.New("invalid relationship pairs, cannot be empty")
+	// ErrContextCancelled is returned when a transaction ends early from context.
+	ErrContextCancelled = errors.New("context cancelled")
 	// ErrInvalidBlockWriter is a legacy sentinel with no current return path.
-	ErrInvalidBlockWriter = errors.Error("invalid block writer, cannot be used for the requested action")
-	// ErrEmptyEntryID is returned when an entry ID is empty
-	ErrEmptyEntryID = errors.Error("invalid entry ID, cannot be empty")
-	// ErrMirrorCannotPerformWriteActions is returned when write actions are called on a mirror
-	ErrMirrorCannotPerformWriteActions = errors.Error("mirrors cannot perform write actions")
-	// Break is a non-error which will cause a ForEach loop to break early
-	Break = errors.Error("break!")
+	ErrInvalidBlockWriter = errors.New("invalid block writer, cannot be used for the requested action")
+	// ErrEmptyEntryID is returned when an entry ID is empty.
+	ErrEmptyEntryID = errors.New("invalid entry ID, cannot be empty")
+	// ErrMirrorCannotPerformWriteActions is returned when write actions are called on a mirror.
+	ErrMirrorCannotPerformWriteActions = errors.New("mirrors cannot perform write actions")
+	// Break is a non-error which will cause a ForEach loop to break early.
+	Break = errors.New("break!")
 )
 
 var (
@@ -94,7 +94,7 @@ func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error)
 	}
 
 	if err = mp.init(relationships); err != nil {
-		return nil, stderrors.Join(err, mp.closeResources())
+		return nil, errors.Join(err, mp.closeResources())
 	}
 
 	return mp, nil
@@ -170,7 +170,7 @@ func (m *Mojura[T]) closeResources() (err error) {
 	}
 	m.mux.Unlock()
 
-	return stderrors.Join(cErr, dbErr)
+	return errors.Join(cErr, dbErr)
 }
 
 func (m *Mojura[T]) initBuckets(txn backend.Transaction) (err error) {
@@ -390,7 +390,7 @@ func (m *Mojura[T]) importReader(txn *Transaction[T], t kiroku.Type, r *kiroku.R
 	if err = r.ForEach(0, func(b kiroku.Block) (err error) {
 		count++
 		return txn.processBlock(b)
-	}); err != nil && !stderrors.Is(err, io.EOF) {
+	}); err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("Mojura.importReader(): error during r.ForEach: %w", err)
 	}
 
@@ -442,7 +442,7 @@ func (m *Mojura[T]) importTransaction(ctx context.Context, fn func(*Transaction[
 	defer m.mux.RUnlock()
 
 	if m.dbClosed {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	return m.db.Transaction(func(txn backend.Transaction) (err error) {
@@ -623,7 +623,7 @@ func (m *Mojura[T]) Cursor(fn func(Cursor[T]) error, fs ...Filter) (err error) {
 		}
 
 		return fn(c)
-	}); stderrors.Is(err, Break) {
+	}); errors.Is(err, Break) {
 		return nil
 	}
 
@@ -672,7 +672,7 @@ func (m *Mojura[T]) Transaction(ctx context.Context, fn func(*Transaction[T]) er
 	defer m.mux.RUnlock()
 
 	if m.closed {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	if m.opts.IsMirror {
@@ -692,7 +692,7 @@ func (m *Mojura[T]) ReadTransaction(ctx context.Context, fn func(*Transaction[T]
 	defer m.mux.RUnlock()
 
 	if m.closed {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	return m.db.ReadTransaction(func(txn backend.Transaction) (err error) {
@@ -710,7 +710,7 @@ func (m *Mojura[T]) Batch(ctx context.Context, fn func(*Transaction[T]) error) (
 	closed := m.closed
 	m.mux.RUnlock()
 	if closed {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	if m.opts.IsMirror {
@@ -727,7 +727,7 @@ func (m *Mojura[T]) Snapshot(ctx context.Context) (err error) {
 	defer m.mux.RUnlock()
 
 	if m.closed {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	if m.opts.IsMirror {
@@ -748,7 +748,7 @@ func (m *Mojura[T]) Reindex(ctx context.Context) (err error) {
 	defer m.mux.RUnlock()
 
 	if m.closed {
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	if m.opts.IsMirror {
@@ -764,12 +764,12 @@ func (m *Mojura[T]) Reindex(ctx context.Context) (err error) {
 
 // Close closes the Kiroku producer or consumer, then the backend.
 // It does not drain pending batches; callers must coordinate shutdown with work.
-// A second call returns github.com/gdbu/errors.ErrIsClosed.
+// A second call returns ErrIsClosed.
 func (m *Mojura[T]) Close() (err error) {
 	m.mux.Lock()
 	if m.closed {
 		m.mux.Unlock()
-		return errors.ErrIsClosed
+		return ErrIsClosed
 	}
 
 	m.closed = true
@@ -795,7 +795,7 @@ func (m *Mojura[T]) Close() (err error) {
 	}
 	m.mux.Unlock()
 
-	return stderrors.Join(cErr, dbErr)
+	return errors.Join(cErr, dbErr)
 }
 
 type closer interface {
