@@ -2,6 +2,7 @@ package mojura
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"testing"
 
@@ -660,4 +661,82 @@ func testMatchCursor(t *testing.T, fn func(*Transaction[*testStruct]) error) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func Test_matchCursor_EdgeCases(t *testing.T) {
+	t.Run("empty sub-bucket and seek miss", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001"},
+			[]testStruct{makeTestStruct("user_0", "c0", "g0", "v0")},
+		)
+		deleteCursorsTestEntries(t, m, "00000001")
+		ensureEmptySubBuckets(t, m, "users", "user_0")
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur filterCursor
+			if cur, err = newMatchCursor(txn, filters.Match("users", "user_0")); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
+			if _, err = cur.First(); err != Break {
+				t.Fatalf("First() on empty sub-bucket = %v, want Break", err)
+			}
+
+			if _, err = cur.Last(); err != Break {
+				t.Fatalf("Last() on empty sub-bucket = %v, want Break", err)
+			}
+
+			if _, err = cur.SeekForward(nil, []byte("99999999")); err != Break {
+				t.Fatalf("SeekForward() miss = %v, want Break", err)
+			}
+
+			if _, err = cur.SeekReverse(nil, []byte("99999999")); err != Break {
+				t.Fatalf("SeekReverse() miss = %v, want Break", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("missing relationship key and seek past end", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001"},
+			[]testStruct{makeTestStruct("user_0", "c0", "g0", "v0")},
+		)
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			if _, err = newMatchCursor(txn, filters.Match("missing", "user_0")); !stderrors.Is(err, ErrRelationshipNotFound) {
+				t.Fatalf("newMatchCursor(missing) = %v, want ErrRelationshipNotFound", err)
+			}
+
+			var cur filterCursor
+			if cur, err = newMatchCursor(txn, filters.Match("users", "user_0")); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
+			if _, err = cur.SeekForward(nil, []byte("99999999")); err != Break {
+				t.Fatalf("SeekForward(99999999) = %v, want Break", err)
+			}
+
+			if _, err = cur.SeekReverse(nil, []byte("99999999")); err != Break {
+				t.Fatalf("SeekReverse(99999999) = %v, want Break", err)
+			}
+
+			if ok, err := cur.HasForward([]byte("99999999")); err != nil || ok {
+				t.Fatalf("HasForward(99999999) = (%v, %v), want (false, nil)", ok, err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
 }

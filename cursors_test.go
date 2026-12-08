@@ -2675,3 +2675,135 @@ func Test_Cursor_BugRegressions(t *testing.T) {
 		}
 	})
 }
+
+func Test_Base_And_MultiCursor_Hardening(t *testing.T) {
+	t.Run("newBaseCursor and newBaseIDCursor error on canceled txn", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			canceledTxn, cleanup := makeCanceledTxn(txn)
+			defer cleanup()
+
+			if _, err = newBaseCursor(canceledTxn); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("newBaseCursor(canceled) = %v, want context.Canceled", err)
+			}
+
+			if _, err = newBaseIDCursor(canceledTxn); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("newBaseIDCursor(canceled) = %v, want context.Canceled", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("multiCursor getBytes error on missing entry", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001"},
+			[]testStruct{makeTestStruct("user_1", "c1", "g1", "v1")},
+		)
+
+		// Delete the raw entry from entriesBktKey while leaving its relationship index intact.
+		err := m.Transaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			entriesBkt, bktErr := txn.getEntriesBucket()
+			if bktErr != nil {
+				return bktErr
+			}
+
+			return entriesBkt.Delete([]byte("00000001"))
+		})
+		if err != nil {
+			t.Fatalf("delete raw entry failed: %v", err)
+		}
+
+		err = m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur Cursor[*testStruct]
+			if cur, err = newMultiCursor(txn, []Filter{filters.Match("users", "user_1")}); err != nil {
+				return err
+			}
+
+			if _, err = cur.First(); !stderrors.Is(err, ErrEntryNotFound) {
+				t.Fatalf("multiCursor.First() on missing entry = %v, want ErrEntryNotFound", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("multiIDCursor secondary errors, Seek/SeekReverse errors, and HasForward primary miss", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001", "00000002"},
+			[]testStruct{
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+				makeTestStruct("user_1", "c2", "g2", "v2"),
+			},
+		)
+
+		var (
+			wantErr = stderrors.New("secondary comparison failed")
+			fsErr   = []Filter{
+				filters.Match("users", "user_1"),
+				filters.Comparison("contacts", func(string) (bool, error) {
+					return false, wantErr
+				}),
+			}
+		)
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var midErr *multiIDCursor[*testStruct]
+			if midErr, err = newMultiIDCursor(txn, fsErr); err != nil {
+				return err
+			}
+			defer midErr.teardown()
+
+			if _, err = midErr.First(); !stderrors.Is(err, wantErr) {
+				t.Fatalf("multiIDCursor.First() secondary err = %v, want %v", err, wantErr)
+			}
+
+			if _, err = midErr.Last(); !stderrors.Is(err, wantErr) {
+				t.Fatalf("multiIDCursor.Last() secondary err = %v, want %v", err, wantErr)
+			}
+
+			if _, err = midErr.Seek("::00000001"); !stderrors.Is(err, wantErr) {
+				t.Fatalf("multiIDCursor.Seek() secondary err = %v, want %v", err, wantErr)
+			}
+
+			if _, err = midErr.SeekReverse("::00000002"); !stderrors.Is(err, wantErr) {
+				t.Fatalf("multiIDCursor.SeekReverse() secondary err = %v, want %v", err, wantErr)
+			}
+
+			var mid *multiIDCursor[*testStruct]
+			mid, err = newMultiIDCursor(txn, []Filter{
+				filters.Match("users", "user_1"),
+				filters.Match("contacts", "c1"),
+			})
+			if err != nil {
+				return err
+			}
+			defer mid.teardown()
+
+			if _, err = mid.Seek("::99999999"); err != Break {
+				t.Fatalf("multiIDCursor.Seek(99999999) = %v, want Break", err)
+			}
+
+			if _, err = mid.SeekReverse("::99999999"); err != Break {
+				t.Fatalf("multiIDCursor.SeekReverse(99999999) = %v, want Break", err)
+			}
+
+			if ok, hasErr := mid.HasForward("99999999"); hasErr != nil || ok {
+				t.Fatalf("multiIDCursor.HasForward(99999999) = (%v, %v), want (false, nil)", ok, hasErr)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+}

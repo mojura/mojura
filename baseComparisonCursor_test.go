@@ -2,6 +2,7 @@ package mojura
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"testing"
 
@@ -954,4 +955,242 @@ func testBaseComparisonCursor(t *testing.T, fn func(*Transaction[*testStruct]) e
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func Test_baseComparisonCursor_Hardening(t *testing.T) {
+	t.Run("newBaseComparisonCursor canceled and nil cur guards", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001", "00000002"},
+			[]testStruct{
+				makeTestStruct("user_0", "c0", "g0", "v0"),
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+			},
+		)
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			canceledTxn, cleanup := makeCanceledTxn(txn)
+			defer cleanup()
+
+			if _, err = newBaseComparisonCursor(canceledTxn, filters.Comparison("", nil)); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("newBaseComparisonCursor(canceled) = %v, want context.Canceled", err)
+			}
+
+			var cur *baseComparisonCursor[*testStruct]
+			if cur, err = newBaseComparisonCursor(txn, filters.Comparison("", nil)); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
+			cur.cur = nil
+			if _, err = cur.next(); err != Break {
+				t.Fatalf("next() with nil cur = %v, want Break", err)
+			}
+
+			if _, err = cur.prev(); err != Break {
+				t.Fatalf("prev() with nil cur = %v, want Break", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("range boundaries and SeekReverse fallbacks", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001", "00000005"},
+			[]testStruct{
+				makeTestStruct("user_0", "c0", "g0", "v0"),
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+			},
+		)
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var (
+				unbounded *baseComparisonCursor[*testStruct]
+				bounded   *baseComparisonCursor[*testStruct]
+				highOnly  *baseComparisonCursor[*testStruct]
+				emptyMid  *baseComparisonCursor[*testStruct]
+				id        []byte
+			)
+
+			if unbounded, err = newBaseComparisonCursor(txn, filters.Comparison("", nil)); err != nil {
+				return err
+			}
+			defer unbounded.teardown()
+
+			// SeekReverse past all keys with no rangeEnd falls back to cur.Last().
+			if id, err = unbounded.SeekReverse(nil, []byte("99999999")); err != nil || string(id) != "00000005" {
+				t.Fatalf("unbounded.SeekReverse(99999999) = (%q, %v), want 00000005", string(id), err)
+			}
+
+			// SeekForward lands on 00000005 (> rangeEnd 00000003) -> Break.
+			if bounded, err = newBaseComparisonCursor(txn, filters.Range("", "00000001", "00000003")); err != nil {
+				return err
+			}
+			defer bounded.teardown()
+
+			if _, err = bounded.SeekForward(nil, []byte("00000002")); err != Break {
+				t.Fatalf("bounded.SeekForward(00000002) = %v, want Break", err)
+			}
+
+			// SeekReverse within range (00000002 <= 00000003) where Seek lands on 00000005 (> rangeEnd) steps Prev to 00000001.
+			if id, err = bounded.SeekReverse(nil, []byte("00000002")); err != nil || string(id) != "00000001" {
+				t.Fatalf("bounded.SeekReverse(00000002) = (%q, %v), want 00000001", string(id), err)
+			}
+
+			// SeekReverse with rangeEnd < all keys where Seek lands on 00000001 (> rangeEnd) steps Prev -> nil -> Break.
+			if highOnly, err = newBaseComparisonCursor(txn, filters.Range("", "00000000", "00000000")); err != nil {
+				return err
+			}
+			defer highOnly.teardown()
+
+			if _, err = highOnly.SeekReverse(nil, []byte("00000000")); err != Break {
+				t.Fatalf("highOnly.SeekReverse(00000000) = %v, want Break", err)
+			}
+
+			// SeekReverse past rangeEnd when the range contains no entries returns Break from c.last().
+			if emptyMid, err = newBaseComparisonCursor(txn, filters.Range("", "00000002", "00000004")); err != nil {
+				return err
+			}
+			defer emptyMid.teardown()
+
+			if _, err = emptyMid.SeekReverse(nil, []byte("00000009")); err != Break {
+				t.Fatalf("emptyMid.SeekReverse(00000009) = %v, want Break", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("mid-loop context cancel and callback errors", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000000", "00000001", "00000002"},
+			[]testStruct{
+				makeTestStruct("user_0", "c0", "g0", "v0"),
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+				makeTestStruct("user_2", "c2", "g2", "v2"),
+			},
+		)
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			// nextUntilMatch mid-loop cancel.
+			ctx1, cancel1 := context.WithCancel(context.Background())
+			cancelTxn1 := *txn
+			cancelTxn1.cc = newContextContainer(ctx1)
+			defer cancelTxn1.cc.Close()
+
+			var cur1 *baseComparisonCursor[*testStruct]
+			cur1, err = newBaseComparisonCursor(&cancelTxn1, filters.Comparison("", func(string) (bool, error) {
+				cancel1()
+				return false, nil
+			}))
+			if err != nil {
+				return err
+			}
+			defer cur1.teardown()
+
+			if _, err = cur1.First(); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("First() mid-loop cancel = %v, want context.Canceled", err)
+			}
+
+			// hasForward mid-loop cancel.
+			ctx2, cancel2 := context.WithCancel(context.Background())
+			cancelTxn2 := *txn
+			cancelTxn2.cc = newContextContainer(ctx2)
+			defer cancelTxn2.cc.Close()
+
+			var cur2 *baseComparisonCursor[*testStruct]
+			cur2, err = newBaseComparisonCursor(&cancelTxn2, filters.Comparison("", func(string) (bool, error) {
+				cancel2()
+				return true, nil
+			}))
+			if err != nil {
+				return err
+			}
+			defer cur2.teardown()
+
+			if _, err = cur2.HasForward([]byte("00000002")); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("HasForward() mid-loop cancel = %v, want context.Canceled", err)
+			}
+
+			// hasReverse mid-loop cancel.
+			ctx3, cancel3 := context.WithCancel(context.Background())
+			cancelTxn3 := *txn
+			cancelTxn3.cc = newContextContainer(ctx3)
+			defer cancelTxn3.cc.Close()
+
+			var cur3 *baseComparisonCursor[*testStruct]
+			cur3, err = newBaseComparisonCursor(&cancelTxn3, filters.Comparison("", func(string) (bool, error) {
+				cancel3()
+				return true, nil
+			}))
+			if err != nil {
+				return err
+			}
+			defer cur3.teardown()
+
+			if _, err = cur3.HasReverse([]byte("00000000")); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("HasReverse() mid-loop cancel = %v, want context.Canceled", err)
+			}
+
+			// Callback errors on Next, Prev, SeekForward, SeekReverse.
+			var (
+				wantErr = stderrors.New("comparison failed")
+				fail    bool
+				curErr  *baseComparisonCursor[*testStruct]
+			)
+
+			curErr, err = newBaseComparisonCursor(txn, filters.Comparison("", func(string) (bool, error) {
+				if fail {
+					return false, wantErr
+				}
+
+				return true, nil
+			}))
+			if err != nil {
+				return err
+			}
+			defer curErr.teardown()
+
+			if _, err = curErr.First(); err != nil {
+				return err
+			}
+
+			fail = true
+			if _, err = curErr.Next(); !stderrors.Is(err, wantErr) {
+				t.Fatalf("Next() callback err = %v, want %v", err, wantErr)
+			}
+
+			fail = false
+			if _, err = curErr.Last(); err != nil {
+				return err
+			}
+
+			fail = true
+			if _, err = curErr.Prev(); !stderrors.Is(err, wantErr) {
+				t.Fatalf("Prev() callback err = %v, want %v", err, wantErr)
+			}
+
+			if _, err = curErr.SeekForward(nil, []byte("00000000")); !stderrors.Is(err, wantErr) {
+				t.Fatalf("SeekForward() callback err = %v, want %v", err, wantErr)
+			}
+
+			if _, err = curErr.SeekReverse(nil, []byte("00000002")); !stderrors.Is(err, wantErr) {
+				t.Fatalf("SeekReverse() callback err = %v, want %v", err, wantErr)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
 }
