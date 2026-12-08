@@ -11,12 +11,11 @@ func NewFilteringOpts(fs ...Filter) (out *FilteringOpts) {
 }
 
 // FilteringOpts controls collection and iteration. Use NewFilteringOpts for an
-// unlimited query; the zero value collects no results. GetFirst/GetLast require
-// non-nil options, unlike collection and ForEach methods.
+// unlimited query; the zero value collects no results.
 type FilteringOpts struct {
 	// LastID resumes after a cursor position using the same filters and direction.
-	// Filtered queries use composite tokens; unfiltered cursors currently require
-	// a raw entry ID despite collection methods returning composite tokens.
+	// Accepts composite tokens returned by collection methods; unfiltered queries
+	// also accept raw entry IDs.
 	LastID string
 	// Reverse selects backward collection/iteration; GetFirst/GetLast ignore it.
 	Reverse bool

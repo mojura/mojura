@@ -52,7 +52,7 @@ type Opts struct {
 
 	// IndexLength is the minimum decimal ID width; zero becomes 8.
 	IndexLength int `toml:"index_length"`
-	// MaxBatchCalls is the size trigger; zero becomes 1024. See Batch's blocking limitation.
+	// MaxBatchCalls is the size trigger for flushing a batch; zero becomes 1024.
 	MaxBatchCalls int `toml:"max_batch_calls"`
 	// MaxBatchDuration is the flush timer; zero becomes 10 milliseconds.
 	MaxBatchDuration time.Duration `toml:"max_batch_duration"`
