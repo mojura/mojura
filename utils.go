@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -164,5 +165,118 @@ func setEssentialValues[T Value](entryID []byte, t T) {
 
 	if t.GetCreatedAt() == 0 {
 		t.SetCreatedAt(now)
+	}
+}
+
+func parseRelationshipTag(tag string) (bucket string, ignore bool, err error) {
+	if tag == "-" {
+		return "", true, nil
+	}
+
+	if strings.ContainsRune(tag, ',') {
+		return "", false, ErrInvalidRelationshipTag
+	}
+
+	var ok bool
+	if bucket, ok = strings.CutPrefix(tag, relationshipTagPrefix); !ok {
+		return "", false, ErrInvalidRelationshipTag
+	}
+
+	if strings.TrimSpace(bucket) == "" {
+		return "", false, ErrEmptyRelationshipBucket
+	}
+
+	return bucket, false, nil
+}
+
+func classifyRelationshipField(typ reflect.Type) (kind relationshipFieldKind, err error) {
+	switch typ.Kind() {
+	case reflect.String:
+		return relationshipFieldString, nil
+	case reflect.Pointer:
+		if typ.Elem().Kind() == reflect.String {
+			return relationshipFieldStringPtr, nil
+		}
+
+		return 0, fmt.Errorf("type %s: %w", typ.String(), ErrUnsupportedRelationshipFieldType)
+	case reflect.Slice:
+		if typ.Elem().Kind() == reflect.String {
+			return relationshipFieldStringSlice, nil
+		}
+
+		return 0, fmt.Errorf("type %s: %w", typ.String(), ErrUnsupportedRelationshipFieldType)
+	default:
+		return 0, fmt.Errorf("type %s: %w", typ.String(), ErrUnsupportedRelationshipFieldType)
+	}
+}
+
+func unwrapPointerType(typ reflect.Type) (out reflect.Type) {
+	for typ != nil && typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+
+	return typ
+}
+
+func derefSinglePointerType(typ reflect.Type) (out reflect.Type) {
+	if typ != nil && typ.Kind() == reflect.Pointer {
+		return typ.Elem()
+	}
+
+	return typ
+}
+
+func appendIndexPath(path []int, idx int) (out []int) {
+	out = make([]int, len(path)+1)
+	copy(out, path)
+	out[len(path)] = idx
+	return out
+}
+
+func joinFieldName(prefix, name string) (out string) {
+	if prefix == "" {
+		return name
+	}
+
+	return prefix + "." + name
+}
+
+func fieldByIndexSafe(v reflect.Value, index []int) (out reflect.Value, ok bool) {
+	for _, idx := range index {
+		if v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				return reflect.Value{}, false
+			}
+
+			v = v.Elem()
+		}
+
+		v = v.Field(idx)
+	}
+
+	return v, true
+}
+
+func appendRelationshipID(dst Relationships, slot int, id string) {
+	if id == "" || dst[slot].Has(id) {
+		return
+	}
+
+	dst[slot] = append(dst[slot], id)
+}
+
+func appendRelationshipSlice(dst Relationships, slot int, fv reflect.Value) {
+	n := fv.Len()
+	for i := 0; i < n; i++ {
+		id := fv.Index(i).String()
+		if id == "" || dst[slot].Has(id) {
+			continue
+		}
+
+		if cap(dst[slot]) == 0 && n-i > 1 {
+			dst[slot] = make(Relationship, 0, n-i)
+		}
+
+		dst[slot] = append(dst[slot], id)
 	}
 }

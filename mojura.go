@@ -28,6 +28,14 @@ var (
 	ErrEndOfEntries = errors.New("end of entries")
 	// ErrInvalidNumberOfRelationships reports a mismatch between constructor keys and zero-value relationship slots.
 	ErrInvalidNumberOfRelationships = errors.New("invalid number of relationships")
+	// ErrInvalidRelationshipTag is returned when a mojura struct tag uses an unknown directive or invalid options.
+	ErrInvalidRelationshipTag = errors.New("invalid relationship tag")
+	// ErrUnexportedRelationshipField is returned when an unexported struct field carries a mojura tag.
+	ErrUnexportedRelationshipField = errors.New("unexported field cannot have a mojura tag")
+	// ErrEmptyRelationshipBucket is returned when a rel directive specifies an empty bucket name.
+	ErrEmptyRelationshipBucket = errors.New("relationship bucket name cannot be empty")
+	// ErrUnsupportedRelationshipFieldType is returned when a tagged field has an unsupported Go type.
+	ErrUnsupportedRelationshipFieldType = errors.New("unsupported relationship field type")
 	// ErrInvalidType is a legacy sentinel with no current return path.
 	ErrInvalidType = errors.New("invalid type encountered, please check generators")
 	// ErrInvalidEntries is a legacy sentinel from the removed GetByRelationship API.
