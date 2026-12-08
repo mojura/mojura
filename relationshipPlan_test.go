@@ -53,6 +53,35 @@ type TestEmbeddedPtrMeta struct {
 	ParentID string `mojura:"rel:parents"`
 }
 
+// TestCyclicTagEntry provides a self-referential embedded pointer struct for cycle-guard tests.
+type TestCyclicTagEntry struct {
+	*TestCyclicTagEntry
+	UserID string `mojura:"rel:users"`
+}
+
+// TestDeepInnerValueMeta provides leaf tagged fields for multi-level embedding tests.
+type TestDeepInnerValueMeta struct {
+	LeafID string `mojura:"rel:leaves"`
+}
+
+// TestDeepMidPtrMeta provides pointer-embedded fields wrapping a value-embedded struct.
+type TestDeepMidPtrMeta struct {
+	TestDeepInnerValueMeta
+	MidID string `mojura:"rel:mids"`
+}
+
+// TestDeepOuterValueMeta provides value-embedded fields wrapping a pointer-embedded struct.
+type TestDeepOuterValueMeta struct {
+	*TestDeepMidPtrMeta
+	OuterID string `mojura:"rel:outers"`
+}
+
+type testDeepEmbeddedEntry struct {
+	Entry
+	TestDeepOuterValueMeta
+	RootID string `mojura:"rel:roots"`
+}
+
 type testEmbeddedEntry struct {
 	Entry
 	TestEmbeddedValueMeta
@@ -241,6 +270,22 @@ func Test_relationshipPlan_compile(t *testing.T) {
 			},
 			wantHasTags: true,
 			wantBuckets: []string{"tenants", "labels", "parents", "users"},
+		},
+		{
+			name: "cyclic self-referential embedded pointer stops safely",
+			compile: func() (*relationshipPlan, error) {
+				return compileRelationshipPlan[TestCyclicTagEntry]()
+			},
+			wantHasTags: true,
+			wantBuckets: []string{"users"},
+		},
+		{
+			name: "deep multi-level embedding",
+			compile: func() (*relationshipPlan, error) {
+				return compileRelationshipPlan[testDeepEmbeddedEntry]()
+			},
+			wantHasTags: true,
+			wantBuckets: []string{"leaves", "mids", "outers", "roots"},
 		},
 		{
 			name: "unexported field with rel tag",
@@ -716,6 +761,83 @@ func Test_relationshipPlan_extract(t *testing.T) {
 			},
 		},
 		{
+			name: "non-struct value returns dst unchanged",
+			makePlan: func() (*relationshipPlan, error) {
+				return compileRelationshipPlan[testMultiFieldSameBucketEntry]()
+			},
+			val: 123,
+			want: Relationships{
+				nil,
+				nil,
+			},
+		},
+		{
+			name: "mismatched struct type returns dst unchanged",
+			makePlan: func() (*relationshipPlan, error) {
+				return compileRelationshipPlan[testMultiFieldSameBucketEntry]()
+			},
+			val: testNoTagEntry{Name: "other"},
+			dst: Relationships{Relationship{"keep"}},
+			want: Relationships{
+				Relationship{"keep"},
+				nil,
+			},
+		},
+		{
+			name: "cyclic embedded pointer extract",
+			makePlan: func() (*relationshipPlan, error) {
+				return compileRelationshipPlan[TestCyclicTagEntry]()
+			},
+			val: &TestCyclicTagEntry{
+				TestCyclicTagEntry: &TestCyclicTagEntry{UserID: "nested_ignored"},
+				UserID:             "u_cycle",
+			},
+			want: Relationships{
+				Relationship{"u_cycle"},
+			},
+		},
+		{
+			name: "deep multi-level embedding populated",
+			makePlan: func() (*relationshipPlan, error) {
+				return compileRelationshipPlan[testDeepEmbeddedEntry]()
+			},
+			val: &testDeepEmbeddedEntry{
+				TestDeepOuterValueMeta: TestDeepOuterValueMeta{
+					TestDeepMidPtrMeta: &TestDeepMidPtrMeta{
+						TestDeepInnerValueMeta: TestDeepInnerValueMeta{LeafID: "leaf_1"},
+						MidID:                  "mid_1",
+					},
+					OuterID: "outer_1",
+				},
+				RootID: "root_1",
+			},
+			want: Relationships{
+				Relationship{"leaf_1"},
+				Relationship{"mid_1"},
+				Relationship{"outer_1"},
+				Relationship{"root_1"},
+			},
+		},
+		{
+			name: "deep multi-level embedding nil intermediate pointer",
+			makePlan: func() (*relationshipPlan, error) {
+				return compileRelationshipPlan[testDeepEmbeddedEntry]()
+			},
+			val: &testDeepEmbeddedEntry{
+				TestDeepOuterValueMeta: TestDeepOuterValueMeta{
+					TestDeepMidPtrMeta: nil,
+					OuterID:            "outer_1",
+				},
+				RootID: "root_1",
+			},
+			want: Relationships{
+				nil,
+				nil,
+				Relationship{"outer_1"},
+				Relationship{"root_1"},
+			},
+		},
+		{
 			name: "no tag struct leaves dst untouched",
 			makePlan: func() (*relationshipPlan, error) {
 				return compileRelationshipPlan[testNoTagEntry]()
@@ -793,6 +915,273 @@ func Test_relationshipPlan_extract(t *testing.T) {
 
 			got := plan.extract(tt.val, tt.dst)
 			assertRelationshipsEqual(t, got, tt.want)
+		})
+	}
+}
+
+func Test_relationshipPlan_extractWithBase(t *testing.T) {
+	type testcase struct {
+		name string
+		val  any
+		base Relationships
+		want Relationships
+	}
+
+	plan, err := compileRelationshipPlan[testMultiFieldSameBucketEntry]()
+	if err != nil {
+		t.Fatalf("compileRelationshipPlan() error = %v", err)
+	}
+
+	if err = plan.bind([]string{"explicit", "users", "tags"}); err != nil {
+		t.Fatalf("bind() error = %v", err)
+	}
+
+	var tests = []testcase{
+		{
+			name: "nil base",
+			val: testMultiFieldSameBucketEntry{
+				OwnerID: "u_1",
+				Tags:    []string{"go"},
+			},
+			base: nil,
+			want: Relationships{
+				nil,
+				Relationship{"u_1"},
+				Relationship{"go"},
+			},
+		},
+		{
+			name: "empty slice base",
+			val: testMultiFieldSameBucketEntry{
+				OwnerID: "u_1",
+			},
+			base: Relationships{},
+			want: Relationships{
+				nil,
+				Relationship{"u_1"},
+				nil,
+			},
+		},
+		{
+			name: "populated base with empty and non-empty slots",
+			val: testMultiFieldSameBucketEntry{
+				OwnerID:    "u_1",
+				ReviewerID: "u_2",
+				Tags:       []string{"db"},
+			},
+			base: Relationships{
+				Relationship{"exp_1"},
+				nil,
+				Relationship{},
+			},
+			want: Relationships{
+				Relationship{"exp_1"},
+				Relationship{"u_1", "u_2"},
+				Relationship{"db"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := plan.extractWithBase(tt.val, tt.base)
+			assertRelationshipsEqual(t, got, tt.want)
+
+			if len(tt.base) > 0 && len(tt.base[0]) > 0 {
+				orig := tt.base[0][0]
+				got[0][0] = "mutated"
+				if tt.base[0][0] != orig {
+					t.Fatalf("base[0][0] mutated to %q, want %q", tt.base[0][0], orig)
+				}
+			}
+		})
+	}
+}
+
+func Test_resolveRelationships(t *testing.T) {
+	emptyPlan, err := compileRelationshipPlan[testNoTagEntry]()
+	if err != nil {
+		t.Fatalf("compileRelationshipPlan[testNoTagEntry]() error = %v", err)
+	}
+
+	taggedPlan, err := compileRelationshipPlan[testMultiFieldSameBucketEntry]()
+	if err != nil {
+		t.Fatalf("compileRelationshipPlan[testMultiFieldSameBucketEntry]() error = %v", err)
+	}
+
+	type testcase struct {
+		name     string
+		baseLen  int
+		explicit []string
+		plan     *relationshipPlan
+		want     []string
+		wantErr  error
+	}
+
+	var tests = []testcase{
+		{
+			name:     "nil plan matching zero",
+			baseLen:  0,
+			explicit: nil,
+			plan:     nil,
+			want:     nil,
+		},
+		{
+			name:     "empty plan matching explicit",
+			baseLen:  2,
+			explicit: []string{"users", "tags"},
+			plan:     emptyPlan,
+			want:     []string{"users", "tags"},
+		},
+		{
+			name:     "untagged mismatching count",
+			baseLen:  2,
+			explicit: []string{"users"},
+			plan:     emptyPlan,
+			wantErr:  ErrInvalidNumberOfRelationships,
+		},
+		{
+			name:     "tagged baseLen greater than explicit",
+			baseLen:  2,
+			explicit: []string{"computed"},
+			plan:     taggedPlan,
+			wantErr:  ErrInvalidNumberOfRelationships,
+		},
+		{
+			name:     "tagged extra explicit bucket unknown",
+			baseLen:  1,
+			explicit: []string{"computed", "unknown"},
+			plan:     taggedPlan,
+			wantErr:  ErrInvalidNumberOfRelationships,
+		},
+		{
+			name:     "tagged extra explicit known tag bucket deduplicates",
+			baseLen:  1,
+			explicit: []string{"computed", "tags"},
+			plan:     taggedPlan,
+			want:     []string{"computed", "tags", "users"},
+		},
+		{
+			name:     "tagged explicit plus auto-discovered in deterministic order",
+			baseLen:  1,
+			explicit: []string{"computed"},
+			plan:     taggedPlan,
+			want:     []string{"computed", "users", "tags"},
+		},
+		{
+			name:     "tagged zero baseLen and nil explicit",
+			baseLen:  0,
+			explicit: nil,
+			plan:     taggedPlan,
+			want:     []string{"users", "tags"},
+		},
+		{
+			name:     "tagged duplicate explicit buckets",
+			baseLen:  0,
+			explicit: []string{"users", "users"},
+			plan:     taggedPlan,
+			want:     []string{"users", "users", "tags"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, resolveErr := resolveRelationships(tt.baseLen, tt.explicit, tt.plan)
+			if tt.wantErr != nil {
+				if !errors.Is(resolveErr, tt.wantErr) {
+					t.Fatalf("resolveRelationships() error = %v, want %v", resolveErr, tt.wantErr)
+				}
+
+				return
+			}
+
+			if resolveErr != nil {
+				t.Fatalf("resolveRelationships() unexpected error: %v", resolveErr)
+			}
+
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("resolveRelationships() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func Test_cloneRelationships(t *testing.T) {
+	type testcase struct {
+		name     string
+		base     Relationships
+		minSlots int
+		want     Relationships
+		wantCap  int
+	}
+
+	var tests = []testcase{
+		{
+			name:     "nil base and zero minSlots",
+			base:     nil,
+			minSlots: 0,
+			want:     Relationships{},
+			wantCap:  0,
+		},
+		{
+			name:     "empty base with positive minSlots",
+			base:     Relationships{},
+			minSlots: 3,
+			want:     Relationships{},
+			wantCap:  3,
+		},
+		{
+			name: "mix of empty and non-empty slots",
+			base: Relationships{
+				nil,
+				Relationship{"a", "b"},
+				Relationship{},
+			},
+			minSlots: 5,
+			want: Relationships{
+				nil,
+				Relationship{"a", "b"},
+				nil,
+			},
+			wantCap: 5,
+		},
+		{
+			name: "len base greater than minSlots",
+			base: Relationships{
+				Relationship{"x"},
+				nil,
+				Relationship{"y", "z"},
+			},
+			minSlots: 1,
+			want: Relationships{
+				Relationship{"x"},
+				nil,
+				Relationship{"y", "z"},
+			},
+			wantCap: 3,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := cloneRelationships(tt.base, tt.minSlots)
+			assertRelationshipsEqual(t, got, tt.want)
+
+			if cap(got) < tt.wantCap {
+				t.Fatalf("cap(got) = %d, want >= %d", cap(got), tt.wantCap)
+			}
+
+			for i := range got {
+				if len(got[i]) == 0 {
+					continue
+				}
+
+				orig := tt.base[i][0]
+				got[i][0] = "mutated"
+				if tt.base[i][0] != orig {
+					t.Fatalf("base[%d][0] mutated to %q, want %q", i, tt.base[i][0], orig)
+				}
+			}
 		})
 	}
 }

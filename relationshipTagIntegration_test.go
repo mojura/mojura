@@ -8,12 +8,38 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mojura/backend"
+	"github.com/mojura/kiroku"
+	"github.com/mojura/mojura/action"
 	"github.com/mojura/mojura/filters"
 )
 
 type tagCustomID string
+
+// TagEmbeddedDeepInnerMeta supplies depth-3 tagged fields for multi-level embedding integration tests.
+type TagEmbeddedDeepInnerMeta struct {
+	LeafID string `mojura:"rel:leaves" json:"leafID"`
+}
+
+// TagEmbeddedDeepMidMeta supplies depth-2 pointer-embedded fields wrapping a value-embedded struct.
+type TagEmbeddedDeepMidMeta struct {
+	TagEmbeddedDeepInnerMeta
+	MidID string `mojura:"rel:mids" json:"midID"`
+}
+
+// TagEmbeddedDeepOuterMeta supplies depth-1 value-embedded fields wrapping a pointer-embedded struct.
+type TagEmbeddedDeepOuterMeta struct {
+	*TagEmbeddedDeepMidMeta
+	OuterID string `mojura:"rel:outers" json:"outerID"`
+}
+
+type tagDeepEmbeddedEntry struct {
+	Entry
+	TagEmbeddedDeepOuterMeta
+	RootID string `mojura:"rel:roots" json:"rootID"`
+}
 
 // TagEmbeddedMeta supplies embedded struct-tag relationships for integration tests.
 type TagEmbeddedMeta struct {
@@ -812,4 +838,692 @@ func Test_relationshipTag_ConcurrentWorkload(t *testing.T) {
 	for user, want := range before {
 		assertFilteredIDs(t, m, "users", user, want)
 	}
+}
+
+func Test_relationshipTag_Batch(t *testing.T) {
+	dir := t.TempDir()
+	opts := MakeOpts("tag_batch", dir)
+
+	m, err := New[*tagLifecycleEntry](opts)
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = m.Close()
+	})
+
+	seeded, err := m.New(&tagLifecycleEntry{
+		TagEmbeddedMeta: TagEmbeddedMeta{AuthorID: "author_seed"},
+		UserID:          "user_seed",
+		OrgID:           strPtr("org_seed"),
+		TagIDs:          []string{"tag_seed", "tag_shared"},
+		TenantID:        "tenant_seed",
+	})
+	if err != nil {
+		t.Fatalf("seed New() failed: %v", err)
+	}
+
+	var (
+		batchCreated *tagLifecycleEntry
+		wg           sync.WaitGroup
+		errs         = make(chan error, 3)
+	)
+
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		errs <- m.Batch(context.Background(), func(txn *Transaction[*tagLifecycleEntry]) (batchErr error) {
+			if batchCreated, batchErr = txn.New(&tagLifecycleEntry{
+				TagEmbeddedMeta: TagEmbeddedMeta{AuthorID: "author_b1"},
+				UserID:          "user_b1",
+				OrgID:           strPtr("org_b1"),
+				TagIDs:          []string{"tag_b1", "tag_shared"},
+				TenantID:        "tenant_b1",
+			}); batchErr != nil {
+				return batchErr
+			}
+
+			if _, batchErr = txn.Put("batch_put_keep", &tagLifecycleEntry{
+				TagEmbeddedMeta: TagEmbeddedMeta{AuthorID: "author_b2"},
+				UserID:          "user_b2",
+				TagIDs:          []string{"tag_b2"},
+				TenantID:        "tenant_b2",
+			}); batchErr != nil {
+				return batchErr
+			}
+
+			_, batchErr = txn.Update("batch_put_keep", func(e *tagLifecycleEntry) error {
+				e.UserID = "user_b2_updated"
+				e.OrgID = strPtr("org_b2")
+				e.TagIDs = []string{"tag_b2_updated", "tag_shared"}
+				return nil
+			})
+			return batchErr
+		})
+	}()
+
+	go func() {
+		defer wg.Done()
+		errs <- m.Batch(context.Background(), func(txn *Transaction[*tagLifecycleEntry]) (batchErr error) {
+			if _, batchErr = txn.Put("batch_put_del", &tagLifecycleEntry{
+				TagEmbeddedMeta: TagEmbeddedMeta{AuthorID: "author_del"},
+				UserID:          "user_del",
+				TagIDs:          []string{"tag_del"},
+				TenantID:        "tenant_del",
+			}); batchErr != nil {
+				return batchErr
+			}
+
+			_, batchErr = txn.Delete("batch_put_del")
+			return batchErr
+		})
+	}()
+
+	go func() {
+		defer wg.Done()
+		errs <- m.Batch(context.Background(), func(txn *Transaction[*tagLifecycleEntry]) (batchErr error) {
+			_, batchErr = txn.Delete(seeded.ID)
+			return batchErr
+		})
+	}()
+
+	wg.Wait()
+	close(errs)
+
+	for batchErr := range errs {
+		if batchErr != nil {
+			t.Fatalf("Batch() failed: %v", batchErr)
+		}
+	}
+
+	assertFilteredIDs(t, m, "users", "user_seed", nil)
+	assertFilteredIDs(t, m, "orgs", "org_seed", nil)
+	assertFilteredIDs(t, m, "tags", "tag_seed", nil)
+	assertFilteredIDs(t, m, "tenants", "tenant_seed", nil)
+	assertFilteredIDs(t, m, "authors", "author_seed", nil)
+
+	assertFilteredIDs(t, m, "users", "user_del", nil)
+	assertFilteredIDs(t, m, "tags", "tag_del", nil)
+	assertFilteredIDs(t, m, "tenants", "tenant_del", nil)
+
+	assertFilteredIDs(t, m, "users", "user_b1", []string{batchCreated.ID})
+	assertFilteredIDs(t, m, "orgs", "org_b1", []string{batchCreated.ID})
+	assertFilteredIDs(t, m, "tags", "tag_b1", []string{batchCreated.ID})
+	assertFilteredIDs(t, m, "tenants", "tenant_b1", []string{batchCreated.ID})
+	assertFilteredIDs(t, m, "authors", "author_b1", []string{batchCreated.ID})
+
+	assertFilteredIDs(t, m, "users", "user_b2", nil)
+	assertFilteredIDs(t, m, "users", "user_b2_updated", []string{"batch_put_keep"})
+	assertFilteredIDs(t, m, "orgs", "org_b2", []string{"batch_put_keep"})
+	assertFilteredIDs(t, m, "tags", "tag_b2", nil)
+	assertFilteredIDs(t, m, "tags", "tag_b2_updated", []string{"batch_put_keep"})
+	assertFilteredIDs(t, m, "tags", "tag_shared", []string{batchCreated.ID, "batch_put_keep"})
+}
+
+func Test_relationshipTag_HistoryReplayAndMirror(t *testing.T) {
+	t.Run("one-shot Kiroku replay of TypeWrite and TypeDelete maintains reverse indexes", func(t *testing.T) {
+		sourceDir := t.TempDir()
+		primaryDir := t.TempDir()
+		replayDir := t.TempDir()
+
+		src1, err := kiroku.NewIOSource(sourceDir)
+		if err != nil {
+			t.Fatalf("NewIOSource(1) failed: %v", err)
+		}
+
+		opts1 := MakeOpts("tag_replay", primaryDir)
+		opts1.Source = src1
+		m1, err := New[*tagLifecycleEntry](opts1)
+		if err != nil {
+			t.Fatalf("New(1) failed: %v", err)
+		}
+
+		e1, err := m1.New(&tagLifecycleEntry{
+			TagEmbeddedMeta: TagEmbeddedMeta{AuthorID: "author_1"},
+			UserID:          "user_old",
+			OrgID:           strPtr("org_old"),
+			TagIDs:          []string{"tag_old", "tag_shared"},
+			TenantID:        "tenant_1",
+		})
+		if err != nil {
+			_ = m1.Close()
+			t.Fatalf("New(e1) failed: %v", err)
+		}
+
+		e2, err := m1.Put("replay_del", &tagLifecycleEntry{
+			TagEmbeddedMeta: TagEmbeddedMeta{AuthorID: "author_del"},
+			UserID:          "user_del",
+			OrgID:           strPtr("org_del"),
+			TagIDs:          []string{"tag_del", "tag_shared"},
+			TenantID:        "tenant_del",
+		})
+		if err != nil {
+			_ = m1.Close()
+			t.Fatalf("Put(e2) failed: %v", err)
+		}
+
+		if _, err = m1.Update(e1.ID, func(e *tagLifecycleEntry) error {
+			e.AuthorID = "author_new"
+			e.UserID = "user_new"
+			e.OrgID = strPtr("org_new")
+			e.TagIDs = []string{"tag_new", "tag_shared"}
+			return nil
+		}); err != nil {
+			_ = m1.Close()
+			t.Fatalf("Update(e1) failed: %v", err)
+		}
+
+		if _, err = m1.Delete(e2.ID); err != nil {
+			_ = m1.Close()
+			t.Fatalf("Delete(e2) failed: %v", err)
+		}
+
+		if err = m1.Close(); err != nil {
+			t.Fatalf("Close(1) failed: %v", err)
+		}
+
+		src2, err := kiroku.NewIOSource(sourceDir)
+		if err != nil {
+			t.Fatalf("NewIOSource(2) failed: %v", err)
+		}
+
+		opts2 := MakeOpts("tag_replay", replayDir)
+		opts2.Source = src2
+		m2, err := New[*tagLifecycleEntry](opts2)
+		if err != nil {
+			t.Fatalf("New(2) failed: %v", err)
+		}
+
+		t.Cleanup(func() {
+			_ = m2.Close()
+		})
+
+		if exists, exErr := m2.Exists(e2.ID); exErr != nil || exists {
+			t.Fatalf("Exists(%q) after replay = (%v, %v), want (false, nil)", e2.ID, exists, exErr)
+		}
+
+		got1, err := m2.Get(e1.ID)
+		if err != nil {
+			t.Fatalf("Get(%q) after replay failed: %v", e1.ID, err)
+		}
+
+		if got1.UserID != "user_new" || got1.AuthorID != "author_new" {
+			t.Fatalf("Get(%q) after replay = %+v, want updated user/author", e1.ID, got1)
+		}
+
+		assertFilteredIDs(t, m2, "users", "user_old", nil)
+		assertFilteredIDs(t, m2, "users", "user_del", nil)
+		assertFilteredIDs(t, m2, "users", "user_new", []string{e1.ID})
+		assertFilteredIDs(t, m2, "orgs", "org_old", nil)
+		assertFilteredIDs(t, m2, "orgs", "org_del", nil)
+		assertFilteredIDs(t, m2, "orgs", "org_new", []string{e1.ID})
+		assertFilteredIDs(t, m2, "tags", "tag_old", nil)
+		assertFilteredIDs(t, m2, "tags", "tag_del", nil)
+		assertFilteredIDs(t, m2, "tags", "tag_new", []string{e1.ID})
+		assertFilteredIDs(t, m2, "tags", "tag_shared", []string{e1.ID})
+		assertFilteredIDs(t, m2, "authors", "author_1", nil)
+		assertFilteredIDs(t, m2, "authors", "author_del", nil)
+		assertFilteredIDs(t, m2, "authors", "author_new", []string{e1.ID})
+		assertFilteredIDs(t, m2, "tenants", "tenant_del", nil)
+		assertFilteredIDs(t, m2, "tenants", "tenant_1", []string{e1.ID})
+	})
+
+	t.Run("live mirror consumes TypeWrite and TypeDelete chunks", func(t *testing.T) {
+		sourceDir := t.TempDir()
+		primaryDir := t.TempDir()
+		mirrorDir := t.TempDir()
+
+		src, err := kiroku.NewIOSource(sourceDir)
+		if err != nil {
+			t.Fatalf("NewIOSource() failed: %v", err)
+		}
+
+		primaryOpts := MakeOpts("tag_mirror", primaryDir)
+		primaryOpts.Source = src
+		primary, err := New[*tagLifecycleEntry](primaryOpts)
+		if err != nil {
+			t.Fatalf("New(primary) failed: %v", err)
+		}
+
+		t.Cleanup(func() {
+			_ = primary.Close()
+		})
+
+		kept, err := primary.New(&tagLifecycleEntry{
+			TagEmbeddedMeta: TagEmbeddedMeta{AuthorID: "author_keep"},
+			UserID:          "user_keep",
+			OrgID:           strPtr("org_keep"),
+			TagIDs:          []string{"tag_keep", "tag_shared"},
+			TenantID:        "tenant_keep",
+		})
+		if err != nil {
+			t.Fatalf("primary.New(kept) failed: %v", err)
+		}
+
+		removed, err := primary.Put("mirror_del", &tagLifecycleEntry{
+			TagEmbeddedMeta: TagEmbeddedMeta{AuthorID: "author_rm"},
+			UserID:          "user_rm",
+			TagIDs:          []string{"tag_rm", "tag_shared"},
+			TenantID:        "tenant_rm",
+		})
+		if err != nil {
+			t.Fatalf("primary.Put(removed) failed: %v", err)
+		}
+
+		if _, err = primary.Delete(removed.ID); err != nil {
+			t.Fatalf("primary.Delete(removed) failed: %v", err)
+		}
+
+		syncedCh := make(chan struct{})
+		var (
+			once        sync.Once
+			sawWrite    bool
+			sawDelete   bool
+			callbackMux sync.Mutex
+		)
+
+		mirrorOpts := MakeOpts("tag_mirror", mirrorDir)
+		mirrorOpts.IsMirror = true
+		mirrorOpts.Source = src
+		mirrorOpts.EndOfResultsDelay = 20 * time.Millisecond
+		mirrorOpts.ErrorDelay = 20 * time.Millisecond
+		mirrorOpts.OnImport = func(_ kiroku.Type, ar *action.Reader) {
+			callbackMux.Lock()
+			defer callbackMux.Unlock()
+
+			_ = ar.ForEach(func(a action.Action) error {
+				switch {
+				case a.Type == action.TypeWrite && string(a.Key) == kept.ID:
+					sawWrite = true
+				case a.Type == action.TypeDelete && string(a.Key) == removed.ID:
+					sawDelete = true
+				}
+
+				return nil
+			})
+
+			if sawWrite && sawDelete {
+				once.Do(func() {
+					close(syncedCh)
+				})
+			}
+		}
+
+		mirror, err := New[*tagLifecycleEntry](mirrorOpts)
+		if err != nil {
+			t.Fatalf("New(mirror) failed: %v", err)
+		}
+
+		t.Cleanup(func() {
+			_ = mirror.Close()
+		})
+
+		select {
+		case <-syncedCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for mirror to sync TypeWrite and TypeDelete chunks")
+		}
+
+		if _, writeErr := mirror.New(&tagLifecycleEntry{UserID: "blocked"}); !errors.Is(writeErr, ErrMirrorCannotPerformWriteActions) {
+			t.Fatalf("mirror.New() error = %v, want ErrMirrorCannotPerformWriteActions", writeErr)
+		}
+
+		if exists, exErr := mirror.Exists(removed.ID); exErr != nil || exists {
+			t.Fatalf("mirror.Exists(%q) = (%v, %v), want (false, nil)", removed.ID, exists, exErr)
+		}
+
+		assertFilteredIDs(t, mirror, "users", "user_keep", []string{kept.ID})
+		assertFilteredIDs(t, mirror, "users", "user_rm", nil)
+		assertFilteredIDs(t, mirror, "tags", "tag_shared", []string{kept.ID})
+		assertFilteredIDs(t, mirror, "tags", "tag_rm", nil)
+		assertFilteredIDs(t, mirror, "authors", "author_keep", []string{kept.ID})
+		assertFilteredIDs(t, mirror, "authors", "author_rm", nil)
+	})
+}
+
+func Test_relationshipTag_MultiEntryAndMultiFilter(t *testing.T) {
+	dir := t.TempDir()
+	opts := MakeOpts("tag_multifilter", dir)
+
+	m, err := New[*tagLifecycleEntry](opts)
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = m.Close()
+	})
+
+	e0, err := m.New(&tagLifecycleEntry{
+		UserID: "user_shared",
+		OrgID:  strPtr("org_1"),
+		TagIDs: []string{"tag_go", "tag_db"},
+	})
+	if err != nil {
+		t.Fatalf("New(e0) failed: %v", err)
+	}
+
+	e1, err := m.New(&tagLifecycleEntry{
+		UserID: "user_shared",
+		OrgID:  nil,
+		TagIDs: []string{"tag_go", "tag_fast"},
+	})
+	if err != nil {
+		t.Fatalf("New(e1) failed: %v", err)
+	}
+
+	e2, err := m.New(&tagLifecycleEntry{
+		UserID: "user_shared",
+		OrgID:  strPtr("org_1"),
+		TagIDs: []string{"tag_go", "tag_db", "tag_fast"},
+	})
+	if err != nil {
+		t.Fatalf("New(e2) failed: %v", err)
+	}
+
+	e3, err := m.New(&tagLifecycleEntry{
+		UserID: "user_shared",
+		OrgID:  strPtr("org_2"),
+		TagIDs: []string{"tag_db"},
+	})
+	if err != nil {
+		t.Fatalf("New(e3) failed: %v", err)
+	}
+
+	e4, err := m.New(&tagLifecycleEntry{
+		UserID: "user_other",
+		OrgID:  strPtr("org_1"),
+		TagIDs: []string{"tag_go"},
+	})
+	if err != nil {
+		t.Fatalf("New(e4) failed: %v", err)
+	}
+
+	// Intersecting filters: Match(users) + Match(tags).
+	ids, _, err := m.GetFilteredIDs(NewFilteringOpts(
+		filters.Match("users", "user_shared"),
+		filters.Match("tags", "tag_go"),
+	))
+	if err != nil {
+		t.Fatalf("GetFilteredIDs(users+tags) failed: %v", err)
+	}
+
+	if !slices.Equal(ids, []string{e0.ID, e1.ID, e2.ID}) {
+		t.Fatalf("GetFilteredIDs(users+tags) = %v, want [%s %s %s]", ids, e0.ID, e1.ID, e2.ID)
+	}
+
+	// InverseMatch as secondary filter.
+	ids, _, err = m.GetFilteredIDs(NewFilteringOpts(
+		filters.Match("users", "user_shared"),
+		filters.InverseMatch("tags", "tag_db"),
+	))
+	if err != nil {
+		t.Fatalf("GetFilteredIDs(users + InverseMatch(tags)) failed: %v", err)
+	}
+
+	if !slices.Equal(ids, []string{e1.ID}) {
+		t.Fatalf("GetFilteredIDs(users + InverseMatch(tags)) = %v, want [%s]", ids, e1.ID)
+	}
+
+	// Reverse + Limit + LastID pagination across shared keys.
+	page1Opts := NewFilteringOpts(
+		filters.Match("users", "user_shared"),
+		filters.Match("tags", "tag_go"),
+	)
+	page1Opts.Reverse = true
+	page1Opts.Limit = 2
+
+	page1, lastID, err := m.GetFilteredIDs(page1Opts)
+	if err != nil {
+		t.Fatalf("GetFilteredIDs(page1) failed: %v", err)
+	}
+
+	if !slices.Equal(page1, []string{e2.ID, e1.ID}) || lastID == "" {
+		t.Fatalf("page1 = (%v, %q), want ([%s %s], non-empty lastID)", page1, lastID, e2.ID, e1.ID)
+	}
+
+	page2Opts := NewFilteringOpts(
+		filters.Match("users", "user_shared"),
+		filters.Match("tags", "tag_go"),
+	)
+	page2Opts.Reverse = true
+	page2Opts.Limit = 2
+	page2Opts.LastID = lastID
+
+	page2, _, err := m.GetFilteredIDs(page2Opts)
+	if err != nil {
+		t.Fatalf("GetFilteredIDs(page2) failed: %v", err)
+	}
+
+	if !slices.Equal(page2, []string{e0.ID}) {
+		t.Fatalf("page2 = %v, want [%s]", page2, e0.ID)
+	}
+
+	// Delete one sibling entry and verify siblings remain indexed.
+	if _, err = m.Delete(e1.ID); err != nil {
+		t.Fatalf("Delete(e1) failed: %v", err)
+	}
+
+	assertFilteredIDs(t, m, "users", "user_shared", []string{e0.ID, e2.ID, e3.ID})
+	assertFilteredIDs(t, m, "tags", "tag_go", []string{e0.ID, e2.ID, e4.ID})
+	assertFilteredIDs(t, m, "tags", "tag_fast", []string{e2.ID})
+
+	ids, _, err = m.GetFilteredIDs(NewFilteringOpts(
+		filters.Match("users", "user_shared"),
+		filters.InverseMatch("tags", "tag_db"),
+	))
+	if err != nil {
+		t.Fatalf("GetFilteredIDs(after delete) failed: %v", err)
+	}
+
+	if len(ids) != 0 {
+		t.Fatalf("GetFilteredIDs(after delete) = %v, want empty", ids)
+	}
+}
+
+func Test_relationshipTag_StartupAndHybridEdgeCases(t *testing.T) {
+	t.Run("resolveRelationships failures do not mutate storage", func(t *testing.T) {
+		type testcase struct {
+			name string
+			open func(Opts) error
+		}
+
+		var tests = []testcase{
+			{
+				name: "baseLen greater than explicit on hybrid struct",
+				open: func(opts Opts) error {
+					m, err := New[*tagHybridDisjointEntry](opts)
+					if m != nil {
+						_ = m.Close()
+					}
+					return err
+				},
+			},
+			{
+				name: "unknown extra explicit bucket on pure tagged struct",
+				open: func(opts Opts) error {
+					m, err := New[*tagLifecycleEntry](opts, "unknown_bucket")
+					if m != nil {
+						_ = m.Close()
+					}
+					return err
+				},
+			},
+			{
+				name: "unknown extra explicit bucket on hybrid tagged struct",
+				open: func(opts Opts) error {
+					m, err := New[*tagHybridDisjointEntry](opts, "computed", "unknown_bucket")
+					if m != nil {
+						_ = m.Close()
+					}
+					return err
+				},
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				dir := t.TempDir()
+				opts := MakeOpts("resolve_fail", dir)
+
+				err := tt.open(opts)
+				if !errors.Is(err, ErrInvalidNumberOfRelationships) {
+					t.Fatalf("New() error = %v, want ErrInvalidNumberOfRelationships", err)
+				}
+
+				entries, readErr := os.ReadDir(dir)
+				if readErr != nil {
+					t.Fatalf("ReadDir(%q) failed: %v", dir, readErr)
+				}
+
+				if len(entries) != 0 {
+					t.Fatalf("expected no storage files in %q on startup failure, found %d", dir, len(entries))
+				}
+			})
+		}
+	})
+
+	t.Run("zero base slots with explicit tag bucket auto-discovers remaining buckets", func(t *testing.T) {
+		dir := t.TempDir()
+		opts := MakeOpts("explicit_plus_auto", dir)
+
+		m, err := New[*tagLifecycleEntry](opts, "users")
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+
+		t.Cleanup(func() {
+			_ = m.Close()
+		})
+
+		created, err := m.New(&tagLifecycleEntry{
+			TagEmbeddedMeta: TagEmbeddedMeta{AuthorID: "author_1"},
+			UserID:          "user_1",
+			TagIDs:          []string{"tag_a"},
+		})
+		if err != nil {
+			t.Fatalf("New(entry) failed: %v", err)
+		}
+
+		assertFilteredIDs(t, m, "users", "user_1", []string{created.ID})
+		assertFilteredIDs(t, m, "tags", "tag_a", []string{created.ID})
+		assertFilteredIDs(t, m, "authors", "author_1", []string{created.ID})
+	})
+
+	t.Run("duplicate explicit buckets alongside tags", func(t *testing.T) {
+		dir := t.TempDir()
+		opts := MakeOpts("dup_explicit", dir)
+
+		m, err := New[*tagHybridDisjointEntry](opts, "computed", "users", "users")
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+
+		t.Cleanup(func() {
+			_ = m.Close()
+		})
+
+		created, err := m.New(&tagHybridDisjointEntry{
+			UserID:   "user_dup",
+			TagIDs:   []string{"tag_dup"},
+			Computed: "comp_1",
+		})
+		if err != nil {
+			t.Fatalf("New(entry) failed: %v", err)
+		}
+
+		assertFilteredIDs(t, m, "computed", "computed:comp_1", []string{created.ID})
+		assertFilteredIDs(t, m, "users", "user_dup", []string{created.ID})
+		assertFilteredIDs(t, m, "tags", "tag_dup", []string{created.ID})
+
+		if _, err = m.Update(created.ID, func(e *tagHybridDisjointEntry) error {
+			e.UserID = "user_dup_2"
+			e.TagIDs = []string{"tag_dup_2"}
+			return nil
+		}); err != nil {
+			t.Fatalf("Update(entry) failed: %v", err)
+		}
+
+		assertFilteredIDs(t, m, "users", "user_dup", nil)
+		assertFilteredIDs(t, m, "users", "user_dup_2", []string{created.ID})
+		assertFilteredIDs(t, m, "tags", "tag_dup", nil)
+		assertFilteredIDs(t, m, "tags", "tag_dup_2", []string{created.ID})
+
+		if _, err = m.Delete(created.ID); err != nil {
+			t.Fatalf("Delete(entry) failed: %v", err)
+		}
+
+		assertFilteredIDs(t, m, "users", "user_dup_2", nil)
+		assertFilteredIDs(t, m, "tags", "tag_dup_2", nil)
+	})
+
+	t.Run("deep embedded struct lifecycle toggling intermediate pointer", func(t *testing.T) {
+		dir := t.TempDir()
+		opts := MakeOpts("deep_embedded", dir)
+
+		m, err := New[*tagDeepEmbeddedEntry](opts)
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+
+		t.Cleanup(func() {
+			_ = m.Close()
+		})
+
+		e, err := m.Put("deep_1", &tagDeepEmbeddedEntry{
+			TagEmbeddedDeepOuterMeta: TagEmbeddedDeepOuterMeta{
+				TagEmbeddedDeepMidMeta: &TagEmbeddedDeepMidMeta{
+					TagEmbeddedDeepInnerMeta: TagEmbeddedDeepInnerMeta{LeafID: "leaf_1"},
+					MidID:                    "mid_1",
+				},
+				OuterID: "outer_1",
+			},
+			RootID: "root_1",
+		})
+		if err != nil {
+			t.Fatalf("Put() failed: %v", err)
+		}
+
+		assertFilteredIDs(t, m, "leaves", "leaf_1", []string{e.ID})
+		assertFilteredIDs(t, m, "mids", "mid_1", []string{e.ID})
+		assertFilteredIDs(t, m, "outers", "outer_1", []string{e.ID})
+		assertFilteredIDs(t, m, "roots", "root_1", []string{e.ID})
+
+		if _, err = m.Update(e.ID, func(cur *tagDeepEmbeddedEntry) error {
+			cur.TagEmbeddedDeepMidMeta = nil
+			return nil
+		}); err != nil {
+			t.Fatalf("Update(nil intermediate) failed: %v", err)
+		}
+
+		assertFilteredIDs(t, m, "leaves", "leaf_1", nil)
+		assertFilteredIDs(t, m, "mids", "mid_1", nil)
+		assertFilteredIDs(t, m, "outers", "outer_1", []string{e.ID})
+		assertFilteredIDs(t, m, "roots", "root_1", []string{e.ID})
+
+		if _, err = m.Update(e.ID, func(cur *tagDeepEmbeddedEntry) error {
+			cur.TagEmbeddedDeepMidMeta = &TagEmbeddedDeepMidMeta{
+				TagEmbeddedDeepInnerMeta: TagEmbeddedDeepInnerMeta{LeafID: "leaf_2"},
+				MidID:                    "mid_2",
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("Update(restore intermediate) failed: %v", err)
+		}
+
+		assertFilteredIDs(t, m, "leaves", "leaf_2", []string{e.ID})
+		assertFilteredIDs(t, m, "mids", "mid_2", []string{e.ID})
+		assertFilteredIDs(t, m, "outers", "outer_1", []string{e.ID})
+		assertFilteredIDs(t, m, "roots", "root_1", []string{e.ID})
+
+		if _, err = m.Delete(e.ID); err != nil {
+			t.Fatalf("Delete() failed: %v", err)
+		}
+
+		assertFilteredIDs(t, m, "leaves", "leaf_2", nil)
+		assertFilteredIDs(t, m, "mids", "mid_2", nil)
+		assertFilteredIDs(t, m, "outers", "outer_1", nil)
+		assertFilteredIDs(t, m, "roots", "root_1", nil)
+	})
 }
