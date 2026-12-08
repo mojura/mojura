@@ -62,8 +62,9 @@ var (
 	metaBktKey          = []byte("meta")
 )
 
-// New opens a database for T with positional relationship index keys.
-// It fills and validates opts and checks the relationship count on a fresh T.
+// New opens a database for T with positional and struct-tag relationship index keys.
+// It validates opts, compiles any mojura relationship tags, checks explicit relationship
+// slots against a fresh T, and merges tag-discovered buckets after explicit keys.
 // Prefer a concrete pointer type embedding Entry by value. Create opts.Dir before
 // calling New with the default backend. Close the database after successful use.
 func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error) {
@@ -71,10 +72,27 @@ func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error)
 		return nil, err
 	}
 
+	var plan *relationshipPlan
+	if plan, err = compileRelationshipPlan[T](); err != nil {
+		return nil, err
+	}
+
+	if !plan.hasTags() {
+		plan = nil
+	}
+
 	makeFn := makeType[T]()
 	t := makeFn()
-	if len(t.GetRelationships()) != len(relationships) {
-		return nil, ErrInvalidNumberOfRelationships
+
+	var mergedRelationships []string
+	if mergedRelationships, err = resolveRelationships(len(t.GetRelationships()), relationships, plan); err != nil {
+		return nil, err
+	}
+
+	if plan != nil {
+		if err = plan.bind(mergedRelationships); err != nil {
+			return nil, err
+		}
 	}
 
 	if opts.Logger == nil {
@@ -86,6 +104,7 @@ func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error)
 		out:      opts.Logger,
 		opts:     &opts,
 		indexFmt: fmt.Sprintf("%s0%dd", "%", opts.IndexLength),
+		relPlan:  plan,
 	}
 	mp.b = newBatcher(mp)
 
@@ -101,7 +120,7 @@ func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error)
 		}
 	}
 
-	if err = mp.init(relationships); err != nil {
+	if err = mp.init(mergedRelationships); err != nil {
 		return nil, errors.Join(err, mp.closeResources())
 	}
 
@@ -126,6 +145,7 @@ type Mojura[T Value] struct {
 	indexFmt string
 
 	relationships [][]byte
+	relPlan       *relationshipPlan
 
 	// Closed state
 	closed   bool
@@ -508,10 +528,19 @@ func (m *Mojura[T]) reindex(txn *Transaction[T]) (err error) {
 	}
 
 	fn := func(entryID string, t T) (err error) {
-		return txn.setRelationships(t.GetRelationships(), []byte(entryID))
+		return txn.setRelationships(m.getRelationships(t), []byte(entryID))
 	}
 
 	return txn.ForEach(fn, nil)
+}
+
+func (m *Mojura[T]) getRelationships(val T) (relationships Relationships) {
+	relationships = val.GetRelationships()
+	if m.relPlan == nil {
+		return relationships
+	}
+
+	return m.relPlan.extractWithBase(val, relationships)
 }
 
 // New assigns the next generated ID and stores val and its relationship indexes.
