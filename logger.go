@@ -7,11 +7,12 @@ import (
 )
 
 // NewLogger returns a Logger that serializes formatted output to the standard logger.
-func NewLogger() Logger {
+func NewLogger() (out Logger) {
 	return &logger{}
 }
 
-// Logger receives messages and printf-style formatting arguments.
+// Logger receives messages and alternating structured key/value pair arguments.
+// Keys must be strings; trailing unpaired arguments are ignored.
 type Logger interface {
 	Info(msg string, args ...any)
 	Warn(msg string, args ...any)

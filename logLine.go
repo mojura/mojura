@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-var errInvalidLogKeyFmt = "invalid log, expecting key for index %d and received a value of %+v"
+const errInvalidLogKeyFmt = "invalid log, expecting key for index %d and received a value of %+v"
 
 func makeLogLine(level, message string, args []any) (l logLine) {
 	l.level = level
@@ -16,7 +16,6 @@ func makeLogLine(level, message string, args []any) (l logLine) {
 }
 
 type logLine struct {
-	time    time.Time
 	level   string
 	message string
 	args    []any
@@ -32,13 +31,13 @@ type logWriter interface {
 func (l *logLine) writePart(w logWriter, key, value string) (err error) {
 	if l.partsCount > 0 {
 		if err = w.WriteByte(' '); err != nil {
-			return err
+			return fmt.Errorf("write log separator for %q: %w", key, err)
 		}
 	}
 
 	part := fmt.Sprintf("%s=%s", key, value)
 	if _, err = w.WriteString(part); err != nil {
-		return err
+		return fmt.Errorf("write log field %q: %w", key, err)
 	}
 
 	l.partsCount++

@@ -778,3 +778,129 @@ func testInverseMatchCursor(t *testing.T, fn func(*Transaction[*testStruct]) err
 		t.Fatal(err)
 	}
 }
+
+func Test_inverseMatchCursor_Hardening(t *testing.T) {
+	t.Run("setCursor reuse, SeekForward overflow, and SeekReverse empty bucket", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000000", "00000001", "00000002", "00000003"},
+			[]testStruct{
+				makeTestStruct("user_0", "c0", "g0", "v0"),
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+				makeTestStruct("user_2", "c2", "g2", "v2"),
+				makeTestStruct("user_3", "c3", "g3", "v3"),
+			},
+		)
+		deleteCursorsTestEntries(t, m, "00000002")
+		ensureEmptySubBuckets(t, m, "users", "user_2")
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur *inverseMatchCursor[*testStruct]
+			if cur, err = newInverseMatchCursor(txn, filters.InverseMatch("users", "user_9")); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
+			var id []byte
+			if id, err = cur.First(); err != nil || string(id) != "00000000" {
+				t.Fatalf("First() = (%q, %v), want 00000000", string(id), err)
+			}
+
+			// Re-seeking the current relationshipID exercises setCursor's fast-path.
+			if id, err = cur.SeekForward([]byte("user_0"), []byte("00000000")); err != nil || string(id) != "00000000" {
+				t.Fatalf("SeekForward(user_0) = (%q, %v), want 00000000", string(id), err)
+			}
+
+			// SeekForward past all entries in user_1 advances to user_3 (skipping empty user_2).
+			if id, err = cur.SeekForward([]byte("user_1"), []byte("99999999")); err != nil || string(id) != "00000003" {
+				t.Fatalf("SeekForward(user_1, 99999999) = (%q, %v), want 00000003", string(id), err)
+			}
+
+			// SeekReverse on empty non-target bucket user_2 falls back via setPrevCursor to user_1.
+			if id, err = cur.SeekReverse([]byte("user_2"), []byte("00000000")); err != nil || string(id) != "00000001" {
+				t.Fatalf("SeekReverse(user_2, 00000000) = (%q, %v), want 00000001", string(id), err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("non-bucket keys return Break across traversal and seek", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001"},
+			[]testStruct{makeTestStruct("user_1", "c1", "g1", "v1")},
+		)
+
+		err := m.Transaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			relBkt, bktErr := txn.getRelationshipBucket([]byte("users"))
+			if bktErr != nil {
+				return bktErr
+			}
+
+			if putErr := relBkt.Put([]byte("00_leaf"), []byte("v")); putErr != nil {
+				return putErr
+			}
+
+			if putErr := relBkt.Put([]byte("zz_leaf"), []byte("v")); putErr != nil {
+				return putErr
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("seed leaf keys failed: %v", err)
+		}
+
+		err = m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur *inverseMatchCursor[*testStruct]
+			if cur, err = newInverseMatchCursor(txn, filters.InverseMatch("users", "user_9")); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
+			if _, err = cur.First(); err != Break {
+				t.Fatalf("First() on leading leaf key = %v, want Break", err)
+			}
+
+			if _, err = cur.Last(); err != Break {
+				t.Fatalf("Last() on trailing leaf key = %v, want Break", err)
+			}
+
+			if _, err = cur.SeekForward([]byte("00_leaf"), []byte("00000000")); err != Break {
+				t.Fatalf("SeekForward(00_leaf) = %v, want Break", err)
+			}
+
+			if _, err = cur.SeekReverse([]byte("zz_leaf"), []byte("00000000")); err != Break {
+				t.Fatalf("SeekReverse(zz_leaf) = %v, want Break", err)
+			}
+
+			var id []byte
+			if id, err = cur.SeekForward([]byte("user_1"), []byte("00000000")); err != nil || string(id) != "00000001" {
+				t.Fatalf("SeekForward(user_1) = (%q, %v), want 00000001", string(id), err)
+			}
+
+			// Advancing Next into zz_leaf hits setNextCursor's nil bucket guard.
+			if _, err = cur.Next(); err != Break {
+				t.Fatalf("Next() into zz_leaf = %v, want Break", err)
+			}
+
+			if id, err = cur.SeekReverse([]byte("user_1"), []byte("00000001")); err != nil || string(id) != "00000001" {
+				t.Fatalf("SeekReverse(user_1) = (%q, %v), want 00000001", string(id), err)
+			}
+
+			// Stepping Prev into 00_leaf hits setPrevCursor's nil bucket guard.
+			if _, err = cur.Prev(); err != Break {
+				t.Fatalf("Prev() into 00_leaf = %v, want Break", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+}

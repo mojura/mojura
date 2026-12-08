@@ -477,3 +477,359 @@ func Test_Utils_getRelationshipsAsBytes(t *testing.T) {
 		})
 	}
 }
+
+type stubIDCursor struct {
+	seekID        string
+	seekErr       error
+	seekRevID     string
+	seekRevErr    error
+	firstID       string
+	firstErr      error
+	lastID        string
+	lastErr       error
+	nextID        string
+	nextErr       error
+	prevID        string
+	prevErr       error
+	lastMethod    string
+	lastSeekInput string
+}
+
+func (s *stubIDCursor) Seek(seekID string) (entryID string, err error) {
+	s.lastMethod = "Seek"
+	s.lastSeekInput = seekID
+	return s.seekID, s.seekErr
+}
+
+func (s *stubIDCursor) SeekReverse(seekID string) (entryID string, err error) {
+	s.lastMethod = "SeekReverse"
+	s.lastSeekInput = seekID
+	return s.seekRevID, s.seekRevErr
+}
+
+func (s *stubIDCursor) First() (entryID string, err error) {
+	s.lastMethod = "First"
+	return s.firstID, s.firstErr
+}
+
+func (s *stubIDCursor) Last() (entryID string, err error) {
+	s.lastMethod = "Last"
+	return s.lastID, s.lastErr
+}
+
+func (s *stubIDCursor) Next() (entryID string, err error) {
+	s.lastMethod = "Next"
+	return s.nextID, s.nextErr
+}
+
+func (s *stubIDCursor) Prev() (entryID string, err error) {
+	s.lastMethod = "Prev"
+	return s.prevID, s.prevErr
+}
+
+func (s *stubIDCursor) getCurrentRelationshipID() (relationshipID string) { return "" }
+func (s *stubIDCursor) seek([]byte) (entryID []byte, err error)           { return nil, nil }
+func (s *stubIDCursor) seekReverse([]byte) (entryID []byte, err error)    { return nil, nil }
+func (s *stubIDCursor) first() (entryID []byte, err error)                { return nil, nil }
+func (s *stubIDCursor) last() (entryID []byte, err error)                 { return nil, nil }
+func (s *stubIDCursor) next() (entryID []byte, err error)                 { return nil, nil }
+func (s *stubIDCursor) prev() (entryID []byte, err error)                 { return nil, nil }
+func (s *stubIDCursor) teardown()                                         {}
+
+type stubValueCursor struct {
+	seekVal       *testStruct
+	seekErr       error
+	seekRevVal    *testStruct
+	seekRevErr    error
+	firstVal      *testStruct
+	firstErr      error
+	lastVal       *testStruct
+	lastErr       error
+	nextVal       *testStruct
+	nextErr       error
+	prevVal       *testStruct
+	prevErr       error
+	lastMethod    string
+	lastSeekInput string
+}
+
+func (s *stubValueCursor) Seek(seekID string) (value *testStruct, err error) {
+	s.lastMethod = "Seek"
+	s.lastSeekInput = seekID
+	return s.seekVal, s.seekErr
+}
+
+func (s *stubValueCursor) SeekReverse(seekID string) (value *testStruct, err error) {
+	s.lastMethod = "SeekReverse"
+	s.lastSeekInput = seekID
+	return s.seekRevVal, s.seekRevErr
+}
+
+func (s *stubValueCursor) First() (value *testStruct, err error) {
+	s.lastMethod = "First"
+	return s.firstVal, s.firstErr
+}
+
+func (s *stubValueCursor) Last() (value *testStruct, err error) {
+	s.lastMethod = "Last"
+	return s.lastVal, s.lastErr
+}
+
+func (s *stubValueCursor) Next() (value *testStruct, err error) {
+	s.lastMethod = "Next"
+	return s.nextVal, s.nextErr
+}
+
+func (s *stubValueCursor) Prev() (value *testStruct, err error) {
+	s.lastMethod = "Prev"
+	return s.prevVal, s.prevErr
+}
+
+func (s *stubValueCursor) getCurrentRelationshipID() (relationshipID string) { return "" }
+func (s *stubValueCursor) teardown()                                         {}
+
+func Test_Utils_getFirstID(t *testing.T) {
+	var seekErr = errors.New("seek failed")
+	var seekRevErr = errors.New("seek reverse failed")
+	var iterErr = errors.New("iter failed")
+
+	type testcase struct {
+		name       string
+		cursor     *stubIDCursor
+		lastID     string
+		reverse    bool
+		wantID     string
+		wantErr    error
+		wantMethod string
+	}
+
+	var tests = []testcase{
+		{
+			name:       "forward without lastID",
+			cursor:     &stubIDCursor{firstID: "00000001"},
+			wantID:     "00000001",
+			wantMethod: "First",
+		},
+		{
+			name:       "forward empty returns Break",
+			cursor:     &stubIDCursor{firstErr: Break},
+			wantErr:    Break,
+			wantMethod: "First",
+		},
+		{
+			name:       "reverse without lastID",
+			cursor:     &stubIDCursor{lastID: "00000009"},
+			reverse:    true,
+			wantID:     "00000009",
+			wantMethod: "Last",
+		},
+		{
+			name:       "reverse empty returns Break",
+			cursor:     &stubIDCursor{lastErr: Break},
+			reverse:    true,
+			wantErr:    Break,
+			wantMethod: "Last",
+		},
+		{
+			name:       "forward seek then next",
+			cursor:     &stubIDCursor{seekID: "00000002", nextID: "00000003"},
+			lastID:     "00000002",
+			wantID:     "00000003",
+			wantMethod: "Next",
+		},
+		{
+			name:       "forward seek error stops before next",
+			cursor:     &stubIDCursor{seekErr: seekErr, nextID: "00000003"},
+			lastID:     "00000002",
+			wantErr:    seekErr,
+			wantMethod: "Seek",
+		},
+		{
+			name:       "forward seek Break stops before next",
+			cursor:     &stubIDCursor{seekErr: Break, nextID: "00000003"},
+			lastID:     "00000002",
+			wantErr:    Break,
+			wantMethod: "Seek",
+		},
+		{
+			name:       "reverse seek then prev",
+			cursor:     &stubIDCursor{seekRevID: "00000005", prevID: "00000004"},
+			lastID:     "00000005",
+			reverse:    true,
+			wantID:     "00000004",
+			wantMethod: "Prev",
+		},
+		{
+			name:       "reverse seek error stops before prev",
+			cursor:     &stubIDCursor{seekRevErr: seekRevErr, prevID: "00000004"},
+			lastID:     "00000005",
+			reverse:    true,
+			wantErr:    seekRevErr,
+			wantMethod: "SeekReverse",
+		},
+		{
+			name:       "reverse seek Break stops before prev",
+			cursor:     &stubIDCursor{seekRevErr: Break, prevID: "00000004"},
+			lastID:     "00000005",
+			reverse:    true,
+			wantErr:    Break,
+			wantMethod: "SeekReverse",
+		},
+		{
+			name:       "reverse next/prev error",
+			cursor:     &stubIDCursor{seekRevID: "00000005", prevErr: iterErr},
+			lastID:     "00000005",
+			reverse:    true,
+			wantErr:    iterErr,
+			wantMethod: "Prev",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				got string
+				err error
+			)
+
+			got, err = getFirstID(tt.cursor, tt.lastID, tt.reverse)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("getFirstID() error = %v, want %v", err, tt.wantErr)
+			}
+
+			if got != tt.wantID {
+				t.Fatalf("getFirstID() = %q, want %q", got, tt.wantID)
+			}
+
+			if tt.cursor.lastMethod != tt.wantMethod {
+				t.Fatalf("lastMethod = %q, want %q", tt.cursor.lastMethod, tt.wantMethod)
+			}
+		})
+	}
+}
+
+func Test_Utils_getFirst(t *testing.T) {
+	var (
+		seekErr    = errors.New("seek failed")
+		seekRevErr = errors.New("seek reverse failed")
+		iterErr    = errors.New("iter failed")
+		valOne     = newTestStruct("u1", "c1", "g1", "one")
+		valTwo     = newTestStruct("u2", "c2", "g2", "two")
+	)
+
+	valOne.ID = "00000001"
+	valTwo.ID = "00000002"
+
+	type testcase struct {
+		name       string
+		cursor     *stubValueCursor
+		lastID     string
+		reverse    bool
+		want       *testStruct
+		wantErr    error
+		wantMethod string
+	}
+
+	var tests = []testcase{
+		{
+			name:       "forward without lastID",
+			cursor:     &stubValueCursor{firstVal: valOne},
+			want:       valOne,
+			wantMethod: "First",
+		},
+		{
+			name:       "forward empty returns Break",
+			cursor:     &stubValueCursor{firstErr: Break},
+			wantErr:    Break,
+			wantMethod: "First",
+		},
+		{
+			name:       "reverse without lastID",
+			cursor:     &stubValueCursor{lastVal: valTwo},
+			reverse:    true,
+			want:       valTwo,
+			wantMethod: "Last",
+		},
+		{
+			name:       "reverse empty returns Break",
+			cursor:     &stubValueCursor{lastErr: Break},
+			reverse:    true,
+			wantErr:    Break,
+			wantMethod: "Last",
+		},
+		{
+			name:       "forward seek then next",
+			cursor:     &stubValueCursor{seekVal: valOne, nextVal: valTwo},
+			lastID:     "00000001",
+			want:       valTwo,
+			wantMethod: "Next",
+		},
+		{
+			name:       "forward seek error stops before next",
+			cursor:     &stubValueCursor{seekErr: seekErr, nextVal: valTwo},
+			lastID:     "00000001",
+			wantErr:    seekErr,
+			wantMethod: "Seek",
+		},
+		{
+			name:       "forward seek Break stops before next",
+			cursor:     &stubValueCursor{seekErr: Break, nextVal: valTwo},
+			lastID:     "00000001",
+			wantErr:    Break,
+			wantMethod: "Seek",
+		},
+		{
+			name:       "reverse seek then prev",
+			cursor:     &stubValueCursor{seekRevVal: valTwo, prevVal: valOne},
+			lastID:     "00000002",
+			reverse:    true,
+			want:       valOne,
+			wantMethod: "Prev",
+		},
+		{
+			name:       "reverse seek error stops before prev",
+			cursor:     &stubValueCursor{seekRevErr: seekRevErr, prevVal: valOne},
+			lastID:     "00000002",
+			reverse:    true,
+			wantErr:    seekRevErr,
+			wantMethod: "SeekReverse",
+		},
+		{
+			name:       "reverse seek Break stops before prev",
+			cursor:     &stubValueCursor{seekRevErr: Break, prevVal: valOne},
+			lastID:     "00000002",
+			reverse:    true,
+			wantErr:    Break,
+			wantMethod: "SeekReverse",
+		},
+		{
+			name:       "forward next error",
+			cursor:     &stubValueCursor{seekVal: valOne, nextErr: iterErr},
+			lastID:     "00000001",
+			wantErr:    iterErr,
+			wantMethod: "Next",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var (
+				got *testStruct
+				err error
+			)
+
+			got, err = getFirst[*testStruct](tt.cursor, tt.lastID, tt.reverse)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("getFirst() error = %v, want %v", err, tt.wantErr)
+			}
+
+			if got != tt.want {
+				t.Fatalf("getFirst() = %v, want %v", got, tt.want)
+			}
+
+			if tt.cursor.lastMethod != tt.wantMethod {
+				t.Fatalf("lastMethod = %q, want %q", tt.cursor.lastMethod, tt.wantMethod)
+			}
+		})
+	}
+}

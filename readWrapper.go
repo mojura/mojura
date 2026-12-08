@@ -67,8 +67,8 @@ func (r *ReadWrapper[T]) AppendFilteredIDs(in []string, o *FilteringOpts) (filte
 	return r.m.AppendFilteredIDs(in, o)
 }
 
-// GetFirst will attempt to get the first entry which matches the provided filters
-// The options must be non-nil. It returns ErrEntryNotFound if no match is found.
+// GetFirst gets the first entry which matches the provided filters.
+// Nil options default to &FilteringOpts{}. It returns ErrEntryNotFound if no match is found.
 func (r *ReadWrapper[T]) GetFirst(o *FilteringOpts) (val T, err error) {
 	if r == nil || r.m == nil {
 		return val, errors.ErrIsClosed
@@ -77,8 +77,8 @@ func (r *ReadWrapper[T]) GetFirst(o *FilteringOpts) (val T, err error) {
 	return r.m.GetFirst(o)
 }
 
-// GetLast will attempt to get the last entry which matches the provided filters
-// The options must be non-nil. It returns ErrEntryNotFound if no match is found.
+// GetLast gets the last entry which matches the provided filters.
+// Nil options default to &FilteringOpts{}. It returns ErrEntryNotFound if no match is found.
 func (r *ReadWrapper[T]) GetLast(o *FilteringOpts) (val T, err error) {
 	if r == nil || r.m == nil {
 		return val, errors.ErrIsClosed

@@ -1,5 +1,7 @@
 package mojura
 
+import "github.com/gdbu/errors"
+
 var _ Cursor[*Entry] = &multiCursor[*Entry]{}
 
 func newMultiCursor[T Value](txn *Transaction[T], fs []Filter) (c Cursor[T], err error) {
@@ -17,9 +19,17 @@ type multiCursor[T Value] struct {
 	mid *multiIDCursor[T]
 }
 
-// Seek is an alias for SeekForward
+func (c *multiCursor[T]) isDone() (err error) {
+	if c == nil || c.txn == nil || c.txn.cc == nil || c.mid == nil {
+		return errors.ErrIsClosed
+	}
+
+	return c.txn.cc.isDone()
+}
+
+// Seek will seek to the provided ID.
 func (c *multiCursor[T]) Seek(seekID string) (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -33,7 +43,7 @@ func (c *multiCursor[T]) Seek(seekID string) (val T, err error) {
 
 // SeekReverse will seek the provided ID and move reverse until match
 func (c *multiCursor[T]) SeekReverse(seekID string) (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -47,7 +57,7 @@ func (c *multiCursor[T]) SeekReverse(seekID string) (val T, err error) {
 
 // First will return the first entry
 func (c *multiCursor[T]) First() (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -61,7 +71,7 @@ func (c *multiCursor[T]) First() (val T, err error) {
 
 // Last will return the last entry
 func (c *multiCursor[T]) Last() (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -75,7 +85,7 @@ func (c *multiCursor[T]) Last() (val T, err error) {
 
 // Next will return the next entry
 func (c *multiCursor[T]) Next() (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -89,7 +99,7 @@ func (c *multiCursor[T]) Next() (val T, err error) {
 
 // Prev will return the previous entry
 func (c *multiCursor[T]) Prev() (val T, err error) {
-	if err = c.txn.cc.isDone(); err != nil {
+	if err = c.isDone(); err != nil {
 		return val, err
 	}
 
@@ -103,11 +113,19 @@ func (c *multiCursor[T]) Prev() (val T, err error) {
 
 // HasForward will determine if an entry exists in a forward direction
 func (c *multiCursor[T]) HasForward(entryID string) (ok bool, err error) {
+	if err = c.isDone(); err != nil {
+		return false, err
+	}
+
 	return c.mid.HasForward(entryID)
 }
 
 // HasReverse will determine if an entry exists in a reverse direction
 func (c *multiCursor[T]) HasReverse(entryID string) (ok bool, err error) {
+	if err = c.isDone(); err != nil {
+		return false, err
+	}
+
 	return c.mid.HasReverse(entryID)
 }
 

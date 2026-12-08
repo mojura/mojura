@@ -6,18 +6,13 @@ import (
 )
 
 func newContextContainer(ctx context.Context) (out *contextContainer) {
-	c := &contextContainer{
+	out = &contextContainer{
 		ctx:  ctx,
 		done: make(chan struct{}),
 	}
 
-	if ctx != nil && ctx.Done() != nil {
-		cancel := make(chan struct{})
-		c.cancel = cancel
-		go c.waitForClose(ctx, cancel)
-	}
-
-	return c
+	out.startWaiter(ctx)
+	return out
 }
 
 type contextContainer struct {
@@ -35,20 +30,32 @@ type contextContainer struct {
 func (c *contextContainer) isDone() (err error) {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
-	// Check to see if context is done
-	if !isDone(c.ctx) {
+	// Check to see if container is closed or context is done
+	if !c.closed && !isDone(c.ctx) {
 		// Context is not done, return
 		return nil
 	}
 
 	// Attempt to get error from context
-	if err = c.ctx.Err(); err != nil {
-		// Context has an error, return
-		return err
+	if c.ctx != nil {
+		if err = c.ctx.Err(); err != nil {
+			// Context has an error, return
+			return err
+		}
 	}
 
 	// Set error as default cancelled error
 	return ErrContextCancelled
+}
+
+func (c *contextContainer) startWaiter(ctx context.Context) {
+	if ctx == nil || ctx.Done() == nil {
+		return
+	}
+
+	cancel := make(chan struct{})
+	c.cancel = cancel
+	go c.waitForClose(ctx, cancel)
 }
 
 func (c *contextContainer) cancelCurrent() {
@@ -79,24 +86,20 @@ func (c *contextContainer) update(ctx context.Context) (ok bool) {
 	// Cancel current context waiter if exists
 	c.cancelCurrent()
 
-	// Set context
-	c.ctx = ctx
-
-	if ctx != nil && ctx.Done() != nil {
-		cancel := make(chan struct{})
-		c.cancel = cancel
-		go c.waitForClose(ctx, cancel)
+	if c.doneClosed {
+		c.err = nil
+		c.done = make(chan struct{})
+		c.doneClosed = false
 	}
 
+	// Set context
+	c.ctx = ctx
+	c.startWaiter(ctx)
 	return true
 }
 
 func (c *contextContainer) setContext(ctx context.Context) {
-	c.mux.Lock()
-	if !c.closed {
-		c.ctx = ctx
-	}
-	c.mux.Unlock()
+	c.update(ctx)
 }
 
 func (c *contextContainer) waitForClose(ctx context.Context, cancel chan struct{}) {
@@ -113,7 +116,7 @@ func (c *contextContainer) waitForClose(ctx context.Context, cancel chan struct{
 	}
 }
 
-func (c *contextContainer) Done() <-chan struct{} {
+func (c *contextContainer) Done() (out <-chan struct{}) {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
 	return c.done

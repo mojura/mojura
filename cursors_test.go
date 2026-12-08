@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/gdbu/errors"
 	"github.com/mojura/mojura/filters"
 )
 
@@ -2264,6 +2265,541 @@ func Test_Match_Nop_Multi_FilteringOpts(t *testing.T) {
 
 			mid.txn = canceledTxn
 			assertMultiIDCursorCanceled(t, mid)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+}
+
+func assertFilterCursorClosed(t *testing.T, name string, fc filterCursor) {
+	t.Helper()
+	if _, err := fc.First(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.First() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := fc.Last(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Last() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := fc.Next(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Next() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := fc.Prev(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Prev() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := fc.SeekForward([]byte("user_1"), []byte("00000000")); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.SeekForward() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := fc.SeekReverse([]byte("user_1"), []byte("00000000")); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.SeekReverse() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := fc.HasForward([]byte("00000000")); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.HasForward() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := fc.HasReverse([]byte("00000000")); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.HasReverse() after teardown = %v, want ErrIsClosed", name, err)
+	}
+}
+
+func assertCursorClosed(t *testing.T, name string, c Cursor[*testStruct]) {
+	t.Helper()
+	if _, err := c.First(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.First() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.Last(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Last() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.Next(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Next() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.Prev(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Prev() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.Seek("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Seek() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.SeekReverse("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.SeekReverse() after teardown = %v, want ErrIsClosed", name, err)
+	}
+}
+
+func assertIDCursorClosed(t *testing.T, name string, c IDCursor) {
+	t.Helper()
+	if _, err := c.First(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.First() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.Last(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Last() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.Next(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Next() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.Prev(); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Prev() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.Seek("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.Seek() after teardown = %v, want ErrIsClosed", name, err)
+	}
+
+	if _, err := c.SeekReverse("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+		t.Fatalf("%s.SeekReverse() after teardown = %v, want ErrIsClosed", name, err)
+	}
+}
+
+func Test_Cursor_Teardown_ReturnsErrIsClosed(t *testing.T) {
+	m := newCursorsTestDB(t)
+	seedCursorsTestEntries(t, m, []testStruct{
+		makeTestStruct("user_1", "c1", "g1", "v0"),
+		makeTestStruct("user_2", "c2", "g2", "v1"),
+	})
+
+	err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+		inv, err := newInverseMatchCursor(txn, filters.InverseMatch("users", "user_1"))
+		if err != nil {
+			return err
+		}
+		if _, err = inv.First(); err != nil {
+			return err
+		}
+		inv.teardown()
+		if inv.parent != nil || inv.bktCur != nil || inv.cur != nil || inv.matchCur != nil || inv.targetRelationshipID != nil || inv.currentRelationshipID != nil {
+			t.Fatalf("inverseMatchCursor.teardown() left non-nil fields")
+		}
+		assertFilterCursorClosed(t, "inverseMatchCursor", inv)
+
+		mc, err := newMatchCursor(txn, filters.Match("users", "user_1"))
+		if err != nil {
+			return err
+		}
+		mc.teardown()
+		assertFilterCursorClosed(t, "matchCursor", mc)
+
+		cc, err := newKeyComparisonCursor(txn, filters.Comparison("users", nil))
+		if err != nil {
+			return err
+		}
+		if _, err = cc.First(); err != nil {
+			return err
+		}
+		cc.teardown()
+		if cc.parent != nil || cc.bktCur != nil || cc.cur != nil || cc.isMatch != nil || cc.currentRelationshipID != nil {
+			t.Fatalf("comparisonCursor.teardown() left non-nil fields")
+		}
+		assertFilterCursorClosed(t, "comparisonCursor", cc)
+
+		bcc, err := newBaseComparisonCursor(txn, filters.Comparison("", nil))
+		if err != nil {
+			return err
+		}
+		bcc.teardown()
+		assertFilterCursorClosed(t, "baseComparisonCursor", bcc)
+
+		bc, err := newBaseCursor(txn)
+		if err != nil {
+			return err
+		}
+		bc.teardown()
+		assertCursorClosed(t, "baseCursor", bc)
+
+		bic, err := newBaseIDCursor(txn)
+		if err != nil {
+			return err
+		}
+		bic.teardown()
+		assertIDCursorClosed(t, "baseIDCursor", bic)
+
+		multi, err := newMultiCursor(txn, []Filter{filters.Match("users", "user_1")})
+		if err != nil {
+			return err
+		}
+		multi.teardown()
+		assertCursorClosed(t, "multiCursor", multi)
+
+		multic := multi.(*multiCursor[*testStruct])
+		if _, err = multic.HasForward("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+			t.Fatalf("multiCursor.HasForward() after teardown = %v, want ErrIsClosed", err)
+		}
+		if _, err = multic.HasReverse("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+			t.Fatalf("multiCursor.HasReverse() after teardown = %v, want ErrIsClosed", err)
+		}
+
+		mid, err := newMultiIDCursor(txn, []Filter{filters.Match("users", "user_1")})
+		if err != nil {
+			return err
+		}
+		mid.teardown()
+		assertIDCursorClosed(t, "multiIDCursor", mid)
+		if _, err = mid.HasForward("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+			t.Fatalf("multiIDCursor.HasForward() after teardown = %v, want ErrIsClosed", err)
+		}
+		if _, err = mid.HasReverse("00000000"); !stderrors.Is(err, errors.ErrIsClosed) {
+			t.Fatalf("multiIDCursor.HasReverse() after teardown = %v, want ErrIsClosed", err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ReadTransaction() failed: %v", err)
+	}
+}
+
+func Test_Cursor_BugRegressions(t *testing.T) {
+	t.Run("inverseMatchCursor nextBucket and prevBucket skip matching first or last bucket without looping", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntries(t, m, []testStruct{
+			makeTestStruct("user_0", "c0", "g0", "v0"),
+			makeTestStruct("user_1", "c1", "g1", "v1"),
+		})
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			invFirst, err := newInverseMatchCursor(txn, filters.InverseMatch("users", "user_0"))
+			if err != nil {
+				return err
+			}
+			defer invFirst.teardown()
+
+			key, err := invFirst.nextBucket()
+			if err != nil || string(key) != "user_1" {
+				t.Fatalf("nextBucket() = (%q, %v), want (user_1, nil)", string(key), err)
+			}
+
+			invLast, err := newInverseMatchCursor(txn, filters.InverseMatch("users", "user_1"))
+			if err != nil {
+				return err
+			}
+			defer invLast.teardown()
+
+			key, err = invLast.prevBucket()
+			if err != nil || string(key) != "user_0" {
+				t.Fatalf("prevBucket() = (%q, %v), want (user_0, nil)", string(key), err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("inverseMatchCursor nextBucket and prevBucket terminate on empty relationship bucket with empty target", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			inv, err := newInverseMatchCursor(txn, filters.InverseMatch("users", ""))
+			if err != nil {
+				return err
+			}
+			defer inv.teardown()
+
+			if _, err = inv.nextBucket(); err != Break {
+				t.Fatalf("nextBucket() on empty bucket = %v, want Break", err)
+			}
+
+			if _, err = inv.prevBucket(); err != Break {
+				t.Fatalf("prevBucket() on empty bucket = %v, want Break", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("has with empty entryID against empty bucket", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		ensureEmptySubBuckets(t, m, "users", "user_0")
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			inv, err := newInverseMatchCursor(txn, filters.InverseMatch("users", "user_0"))
+			if err != nil {
+				return err
+			}
+			defer inv.teardown()
+
+			if ok, err := inv.HasForward([]byte{}); err != nil || !ok {
+				t.Fatalf("inverseMatchCursor.HasForward(empty) = (%v, %v), want (true, nil)", ok, err)
+			}
+
+			fc, err := newMatchCursor(txn, filters.Match("users", "user_0"))
+			if err != nil {
+				return err
+			}
+			defer fc.teardown()
+
+			if ok, err := fc.HasForward([]byte{}); err != nil || ok {
+				t.Fatalf("matchCursor.HasForward(empty) = (%v, %v), want (false, nil)", ok, err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("stale cursor state cleared after setNextCursor and setPrevCursor Break", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntries(t, m, []testStruct{
+			makeTestStruct("user_0", "c0", "g0", "v0"),
+			makeTestStruct("user_1", "c1", "g1", "v1"),
+		})
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			inv, err := newInverseMatchCursor(txn, filters.InverseMatch("users", "user_0"))
+			if err != nil {
+				return err
+			}
+			defer inv.teardown()
+
+			if _, err = inv.First(); err != nil {
+				return err
+			}
+			if _, err = inv.Next(); err != Break {
+				t.Fatalf("inverseMatchCursor.Next() = %v, want Break", err)
+			}
+			if inv.cur != nil || inv.currentRelationshipID != nil {
+				t.Fatalf("inverseMatchCursor state not cleared after Break: cur=%v rel=%q", inv.cur, inv.currentRelationshipID)
+			}
+			if id, err := inv.SeekForward([]byte("user_1"), []byte("00000001")); err != nil || string(id) != "00000001" {
+				t.Fatalf("inverseMatchCursor.SeekForward after Break = (%q, %v), want (00000001, nil)", string(id), err)
+			}
+			if _, err = inv.Prev(); err != Break {
+				t.Fatalf("inverseMatchCursor.Prev() = %v, want Break", err)
+			}
+			if inv.cur != nil || inv.currentRelationshipID != nil {
+				t.Fatalf("inverseMatchCursor state not cleared after Prev Break: cur=%v rel=%q", inv.cur, inv.currentRelationshipID)
+			}
+
+			cc, err := newKeyComparisonCursor(txn, filters.Comparison("users", nil))
+			if err != nil {
+				return err
+			}
+			defer cc.teardown()
+
+			if _, err = cc.Last(); err != nil {
+				return err
+			}
+			if _, err = cc.Next(); err != Break {
+				t.Fatalf("comparisonCursor.Next() = %v, want Break", err)
+			}
+			if cc.cur != nil || cc.currentRelationshipID != nil {
+				t.Fatalf("comparisonCursor state not cleared after Next Break: cur=%v rel=%q", cc.cur, cc.currentRelationshipID)
+			}
+			if id, err := cc.SeekForward([]byte("user_1"), []byte("00000001")); err != nil || string(id) != "00000001" {
+				t.Fatalf("comparisonCursor.SeekForward after Break = (%q, %v), want (00000001, nil)", string(id), err)
+			}
+			if _, err = cc.Prev(); err != nil {
+				return err
+			}
+			if _, err = cc.Prev(); err != Break {
+				t.Fatalf("comparisonCursor.Prev() = %v, want Break", err)
+			}
+			if cc.cur != nil || cc.currentRelationshipID != nil {
+				t.Fatalf("comparisonCursor state not cleared after Prev Break: cur=%v rel=%q", cc.cur, cc.currentRelationshipID)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("comparison cursors check isDone inside match loops", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntries(t, m, []testStruct{
+			makeTestStruct("user_0", "c0", "g0", "v0"),
+			makeTestStruct("user_1", "c1", "g1", "v1"),
+		})
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancelTxn := *txn
+			cancelTxn.cc = newContextContainer(ctx)
+			defer cancelTxn.cc.Close()
+
+			cc, err := newKeyComparisonCursor(&cancelTxn, filters.Comparison("users", func(string) (bool, error) {
+				cancel()
+				<-cancelTxn.cc.Done()
+				return false, nil
+			}))
+			if err != nil {
+				return err
+			}
+			defer cc.teardown()
+
+			if _, err = cc.First(); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("comparisonCursor.First() mid-loop cancel = %v, want context.Canceled", err)
+			}
+
+			ctx2, cancel2 := context.WithCancel(context.Background())
+			cancelTxn2 := *txn
+			cancelTxn2.cc = newContextContainer(ctx2)
+			defer cancelTxn2.cc.Close()
+
+			bcc, err := newBaseComparisonCursor(&cancelTxn2, filters.Comparison("", func(string) (bool, error) {
+				cancel2()
+				<-cancelTxn2.cc.Done()
+				return false, nil
+			}))
+			if err != nil {
+				return err
+			}
+			defer bcc.teardown()
+
+			if _, err = bcc.Last(); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("baseComparisonCursor.Last() mid-loop cancel = %v, want context.Canceled", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+}
+
+func Test_Base_And_MultiCursor_Hardening(t *testing.T) {
+	t.Run("newBaseCursor and newBaseIDCursor error on canceled txn", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			canceledTxn, cleanup := makeCanceledTxn(txn)
+			defer cleanup()
+
+			if _, err = newBaseCursor(canceledTxn); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("newBaseCursor(canceled) = %v, want context.Canceled", err)
+			}
+
+			if _, err = newBaseIDCursor(canceledTxn); !stderrors.Is(err, context.Canceled) {
+				t.Fatalf("newBaseIDCursor(canceled) = %v, want context.Canceled", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("multiCursor getBytes error on missing entry", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001"},
+			[]testStruct{makeTestStruct("user_1", "c1", "g1", "v1")},
+		)
+
+		// Delete the raw entry from entriesBktKey while leaving its relationship index intact.
+		err := m.Transaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			entriesBkt, bktErr := txn.getEntriesBucket()
+			if bktErr != nil {
+				return bktErr
+			}
+
+			return entriesBkt.Delete([]byte("00000001"))
+		})
+		if err != nil {
+			t.Fatalf("delete raw entry failed: %v", err)
+		}
+
+		err = m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur Cursor[*testStruct]
+			if cur, err = newMultiCursor(txn, []Filter{filters.Match("users", "user_1")}); err != nil {
+				return err
+			}
+
+			if _, err = cur.First(); !stderrors.Is(err, ErrEntryNotFound) {
+				t.Fatalf("multiCursor.First() on missing entry = %v, want ErrEntryNotFound", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("multiIDCursor secondary errors, Seek/SeekReverse errors, and HasForward primary miss", func(t *testing.T) {
+		m := newCursorsTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001", "00000002"},
+			[]testStruct{
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+				makeTestStruct("user_1", "c2", "g2", "v2"),
+			},
+		)
+
+		var (
+			wantErr = stderrors.New("secondary comparison failed")
+			fsErr   = []Filter{
+				filters.Match("users", "user_1"),
+				filters.Comparison("contacts", func(string) (bool, error) {
+					return false, wantErr
+				}),
+			}
+		)
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var midErr *multiIDCursor[*testStruct]
+			if midErr, err = newMultiIDCursor(txn, fsErr); err != nil {
+				return err
+			}
+			defer midErr.teardown()
+
+			if _, err = midErr.First(); !stderrors.Is(err, wantErr) {
+				t.Fatalf("multiIDCursor.First() secondary err = %v, want %v", err, wantErr)
+			}
+
+			if _, err = midErr.Last(); !stderrors.Is(err, wantErr) {
+				t.Fatalf("multiIDCursor.Last() secondary err = %v, want %v", err, wantErr)
+			}
+
+			if _, err = midErr.Seek("::00000001"); !stderrors.Is(err, wantErr) {
+				t.Fatalf("multiIDCursor.Seek() secondary err = %v, want %v", err, wantErr)
+			}
+
+			if _, err = midErr.SeekReverse("::00000002"); !stderrors.Is(err, wantErr) {
+				t.Fatalf("multiIDCursor.SeekReverse() secondary err = %v, want %v", err, wantErr)
+			}
+
+			var mid *multiIDCursor[*testStruct]
+			mid, err = newMultiIDCursor(txn, []Filter{
+				filters.Match("users", "user_1"),
+				filters.Match("contacts", "c1"),
+			})
+			if err != nil {
+				return err
+			}
+			defer mid.teardown()
+
+			if _, err = mid.Seek("::99999999"); err != Break {
+				t.Fatalf("multiIDCursor.Seek(99999999) = %v, want Break", err)
+			}
+
+			if _, err = mid.SeekReverse("::99999999"); err != Break {
+				t.Fatalf("multiIDCursor.SeekReverse(99999999) = %v, want Break", err)
+			}
+
+			if ok, hasErr := mid.HasForward("99999999"); hasErr != nil || ok {
+				t.Fatalf("multiIDCursor.HasForward(99999999) = (%v, %v), want (false, nil)", ok, hasErr)
+			}
+
 			return nil
 		})
 		if err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/mojura/backend"
@@ -12,12 +13,12 @@ import (
 	"github.com/mojura/mojura/action"
 )
 
-func newTransaction[T Value](ctx context.Context, m *Mojura[T], txn backend.Transaction, bw action.BlockWriter) (t Transaction[T]) {
+func makeTransaction[T Value](ctx context.Context, m *Mojura[T], txn backend.Transaction, bw action.BlockWriter) (t Transaction[T]) {
 	t.m = m
 	t.cc = newContextContainer(ctx)
 	t.txn = txn
 	t.bw = bw
-	return
+	return t
 }
 
 // Transaction provides operations within a Mojura transaction callback.
@@ -36,70 +37,69 @@ type Transaction[T Value] struct {
 
 func (t *Transaction[T]) getRelationshipBucket(relationship []byte) (bkt backend.Bucket, err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return nil, err
 	}
 
 	var relationshipsBkt backend.Bucket
 	if relationshipsBkt = t.txn.GetBucket(relationshipsBktKey); relationshipsBkt == nil {
-		err = ErrNotInitialized
-		return
+		return nil, ErrNotInitialized
 	}
 
 	if bkt = relationshipsBkt.GetBucket(relationship); bkt == nil {
-		err = ErrRelationshipNotFound
-		return
+		return nil, ErrRelationshipNotFound
 	}
 
-	return
+	return bkt, nil
 }
 
 func (t *Transaction[T]) getEntriesBucket() (bkt backend.Bucket, err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return nil, err
 	}
 
 	if bkt = t.txn.GetBucket(entriesBktKey); bkt == nil {
-		err = ErrNotInitialized
-		return
+		return nil, ErrNotInitialized
 	}
 
-	return
+	return bkt, nil
 }
 
 func (t *Transaction[T]) getMetaBucket() (bkt backend.Bucket, err error) {
 	if bkt = t.txn.GetBucket(metaBktKey); bkt == nil {
-		err = ErrNotInitialized
-		return
+		return nil, ErrNotInitialized
 	}
 
-	return
+	return bkt, nil
 }
 
 func (t *Transaction[T]) get(entryID []byte) (val T, err error) {
 	var bs []byte
 	if bs, err = t.getBytes(entryID); err != nil {
-		return
+		return val, err
 	}
 
 	if err = t.m.unmarshal(bs, &val); err != nil {
-		return
+		return val, err
 	}
 
-	return
+	return val, nil
 }
 
 func (t *Transaction[T]) getBytes(entryID []byte) (bs []byte, err error) {
+	if err = t.cc.isDone(); err != nil {
+		return nil, err
+	}
+
 	var bkt backend.Bucket
 	if bkt, err = t.getEntriesBucket(); err != nil {
-		return
+		return nil, err
 	}
 
 	if bs = bkt.Get(entryID); len(bs) == 0 {
-		err = ErrEntryNotFound
-		return
+		return nil, ErrEntryNotFound
 	}
 
-	return
+	return bs, nil
 }
 
 func (t *Transaction[T]) idCursor(fs []Filter) (c IDCursor, err error) {
@@ -120,23 +120,21 @@ func (t *Transaction[T]) cursor(fs []Filter) (c Cursor[T], err error) {
 
 func (t *Transaction[T]) exists(entryID []byte) (ok bool, err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return false, err
 	}
 
 	var bkt backend.Bucket
 	if bkt = t.txn.GetBucket(entriesBktKey); bkt == nil {
-		err = ErrNotInitialized
-		return
+		return false, ErrNotInitialized
 	}
 
 	bs := bkt.Get(entryID)
-	ok = len(bs) > 0
-	return
+	return len(bs) > 0, nil
 }
 
-func (t *Transaction[T]) insertEntry(entryID []byte, val T) (err error) {
+func (t *Transaction[T]) insertEntryBytes(entryID, bs []byte) (err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return err
 	}
 
 	var bkt backend.Bucket
@@ -144,13 +142,8 @@ func (t *Transaction[T]) insertEntry(entryID []byte, val T) (err error) {
 		return ErrNotInitialized
 	}
 
-	var bs []byte
-	if bs, err = t.m.marshal(val); err != nil {
-		return
-	}
-
 	if err = bkt.Put(entryID, bs); err != nil {
-		return
+		return err
 	}
 
 	aw := action.MakeWriter(t.bw)
@@ -159,7 +152,7 @@ func (t *Transaction[T]) insertEntry(entryID []byte, val T) (err error) {
 
 func (t *Transaction[T]) deleteEntry(entryID []byte) (err error) {
 	if err = t.cc.isDone(); err != nil {
-		return
+		return err
 	}
 
 	var bkt backend.Bucket
@@ -310,7 +303,7 @@ func (t *Transaction[T]) updateRelationships(entryID []byte, orig, new Relations
 	return nil
 }
 
-// getFirst finds the first match using non-nil options, or returns ErrEntryNotFound.
+// getFirst finds the first match using o (nil defaults to &FilteringOpts{}), or returns ErrEntryNotFound.
 func (t *Transaction[T]) getFirst(o *FilteringOpts) (value T, err error) {
 	if o == nil {
 		o = &FilteringOpts{}
@@ -324,7 +317,7 @@ func (t *Transaction[T]) getFirst(o *FilteringOpts) (value T, err error) {
 	var entryID string
 	entryID, err = getFirstID(cur, o.LastID, false)
 	switch {
-	case err == Break:
+	case errors.Is(err, Break):
 		return value, ErrEntryNotFound
 	case err != nil:
 		return value, err
@@ -333,8 +326,8 @@ func (t *Transaction[T]) getFirst(o *FilteringOpts) (value T, err error) {
 	return t.get([]byte(entryID))
 }
 
-// getLast will attempt to get the last entry which matches the provided filters
-// The options must be non-nil. It returns ErrEntryNotFound if no match is found.
+// getLast gets the last entry which matches the provided filters.
+// Nil options default to &FilteringOpts{}. It returns ErrEntryNotFound if no match is found.
 func (t *Transaction[T]) getLast(o *FilteringOpts) (value T, err error) {
 	if o == nil {
 		o = &FilteringOpts{}
@@ -348,7 +341,7 @@ func (t *Transaction[T]) getLast(o *FilteringOpts) (value T, err error) {
 	var entryID string
 	entryID, err = getFirstID(cur, o.LastID, true)
 	switch {
-	case err == Break:
+	case errors.Is(err, Break):
 		return value, ErrEntryNotFound
 	case err != nil:
 		return value, err
@@ -435,11 +428,11 @@ func (t *Transaction[T]) forEachWithCursor(c Cursor[T], o *FilteringOpts, fn For
 		val, err = iterator()
 	}
 
-	if err == Break {
-		err = nil
+	if errors.Is(err, Break) {
+		return nil
 	}
 
-	return
+	return err
 }
 
 func (t *Transaction[T]) new(val T) (created T, err error) {
@@ -464,12 +457,12 @@ func (t *Transaction[T]) new(val T) (created T, err error) {
 }
 
 func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (updated T, err error) {
-	if len(entryID) == 0 {
-		return updated, ErrEmptyEntryID
-	}
-
 	if err = t.cc.isDone(); err != nil {
 		return updated, err
+	}
+
+	if len(entryID) == 0 {
+		return updated, ErrEmptyEntryID
 	}
 
 	var (
@@ -481,7 +474,7 @@ func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (u
 	switch {
 	case err == nil:
 		relationships = orig.GetRelationships()
-	case err == ErrEntryNotFound && allowInsert:
+	case errors.Is(err, ErrEntryNotFound) && allowInsert:
 	default:
 		return updated, err
 	}
@@ -493,12 +486,17 @@ func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (u
 
 	setEssentialValues(entryID, modified)
 
+	var bs []byte
+	if bs, err = t.m.marshal(modified); err != nil {
+		return updated, err
+	}
+
 	// Update relationships (if needed)
 	if err = t.updateRelationships(entryID, relationships, modified.GetRelationships()); err != nil {
 		return updated, fmt.Errorf("error updating relationships: %w", err)
 	}
 
-	if err = t.insertEntry(entryID, modified); err != nil {
+	if err = t.insertEntryBytes(entryID, bs); err != nil {
 		return updated, err
 	}
 
@@ -516,16 +514,20 @@ func (t *Transaction[T]) update(entryID []byte, fn UpdateFn[T]) (updated T, err 
 }
 
 func (t *Transaction[T]) put(entryID []byte, val T) (updated T, err error) {
+	if err = t.cc.isDone(); err != nil {
+		return updated, err
+	}
+
 	return t.edit(entryID, func(_ T) (out T, err error) { return val, nil }, true)
 }
 
 func (t *Transaction[T]) delete(entryID []byte) (deleted T, err error) {
-	if len(entryID) == 0 {
-		return deleted, ErrEmptyEntryID
-	}
-
 	if err = t.cc.isDone(); err != nil {
 		return deleted, err
+	}
+
+	if len(entryID) == 0 {
+		return deleted, ErrEmptyEntryID
 	}
 
 	var val T
@@ -552,39 +554,43 @@ func (t *Transaction[T]) delete(entryID []byte) (deleted T, err error) {
 func (t *Transaction[T]) loadMeta() (err error) {
 	var bkt backend.Bucket
 	if bkt, err = t.getMetaBucket(); err != nil {
-		return
+		return fmt.Errorf("error getting meta bucket: %w", err)
 	}
 
 	var bs []byte
 	if bs = bkt.Get([]byte("value")); len(bs) == 0 {
-		return
+		return nil
 	}
 
 	var meta metadata
 	if err = json.Unmarshal(bs, &meta); err != nil {
-		return
+		return fmt.Errorf("error unmarshaling metadata: %w", err)
 	}
 
 	t.meta = meta
-	return
+	return nil
 }
 
 func (t *Transaction[T]) saveMeta() (err error) {
 	if !t.metaUpdated {
-		return
+		return nil
 	}
 
 	var bkt backend.Bucket
 	if bkt, err = t.getMetaBucket(); err != nil {
-		return
+		return fmt.Errorf("error getting meta bucket: %w", err)
 	}
 
 	var bs []byte
 	if bs, err = json.Marshal(t.meta); err != nil {
-		return
+		return fmt.Errorf("error marshaling metadata: %w", err)
 	}
 
-	return bkt.Put([]byte("value"), bs)
+	if err = bkt.Put([]byte("value"), bs); err != nil {
+		return fmt.Errorf("error saving metadata: %w", err)
+	}
+
+	return nil
 }
 
 func (t *Transaction[T]) setIndex(index uint64) {
@@ -595,7 +601,7 @@ func (t *Transaction[T]) setIndex(index uint64) {
 func (t *Transaction[T]) processBlock(b kiroku.Block) (err error) {
 	var a action.Action
 	if err = enkodo.NewReader(bytes.NewReader(b)).Decode(&a); err != nil {
-		return err
+		return fmt.Errorf("processBlock(): error decoding action: %w", err)
 	}
 
 	switch a.Type {
@@ -609,6 +615,7 @@ func (t *Transaction[T]) processBlock(b kiroku.Block) (err error) {
 			idx      uint64
 			parseErr error
 		)
+
 		if idx, parseErr = parseIDAsIndex(a.Key); parseErr == nil && idx >= t.meta.CurrentIndex {
 			t.setIndex(idx + 1)
 		}
@@ -623,8 +630,9 @@ func (t *Transaction[T]) processBlock(b kiroku.Block) (err error) {
 			val    T
 			getErr error
 		)
+
 		val, getErr = t.get(a.Key)
-		if getErr != nil && getErr != ErrEntryNotFound {
+		if getErr != nil && !errors.Is(getErr, ErrEntryNotFound) {
 			return fmt.Errorf("processBlock(): error getting entry <%s>: %w", string(a.Key), getErr)
 		}
 
@@ -688,14 +696,14 @@ func (t *Transaction[T]) AppendFilteredIDs(in []string, o *FilteringOpts) (out [
 	return t.appendFilteredIDs(in, o)
 }
 
-// GetFirst will attempt to get the first entry associated with a set of given filters
-// The options must be non-nil. It returns ErrEntryNotFound if no match is found.
+// GetFirst gets the first entry associated with a set of given filters.
+// Nil options default to &FilteringOpts{}. It returns ErrEntryNotFound if no match is found.
 func (t *Transaction[T]) GetFirst(o *FilteringOpts) (val T, err error) {
 	return t.getFirst(o)
 }
 
-// GetLast will attempt to get the last entry associated with a set of given filters
-// The options must be non-nil. It returns ErrEntryNotFound if no match is found.
+// GetLast gets the last entry associated with a set of given filters.
+// Nil options default to &FilteringOpts{}. It returns ErrEntryNotFound if no match is found.
 func (t *Transaction[T]) GetLast(o *FilteringOpts) (val T, err error) {
 	return t.getLast(o)
 }
@@ -718,7 +726,7 @@ func (t *Transaction[T]) ForEach(fn ForEachFn[T], o *FilteringOpts) (err error) 
 
 	var c Cursor[T]
 	if c, err = t.Cursor(o.Filters...); err != nil {
-		return
+		return err
 	}
 
 	iterator := getIteratorFunc(c, o.Reverse)
@@ -730,11 +738,11 @@ func (t *Transaction[T]) ForEach(fn ForEachFn[T], o *FilteringOpts) (err error) 
 		}
 	}
 
-	if err == Break {
-		err = nil
+	if errors.Is(err, Break) {
+		return nil
 	}
 
-	return
+	return err
 }
 
 // ForEachID will iterate through entry IDs
@@ -745,7 +753,7 @@ func (t *Transaction[T]) ForEachID(fn ForEachIDFn, o *FilteringOpts) (err error)
 
 	var c IDCursor
 	if c, err = t.IDCursor(o.Filters...); err != nil {
-		return
+		return err
 	}
 
 	iterator := getIDIteratorFunc(c, o.Reverse)
@@ -756,11 +764,11 @@ func (t *Transaction[T]) ForEachID(fn ForEachIDFn, o *FilteringOpts) (err error)
 		}
 	}
 
-	if err == Break {
-		err = nil
+	if errors.Is(err, Break) {
+		return nil
 	}
 
-	return
+	return err
 }
 
 // Put inserts or replaces val at entryID and updates its relationship indexes.

@@ -86,15 +86,15 @@ func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error)
 	}
 
 	if opts.OnError == nil {
-		opts.OnError = func(err error) { mp.out.Error(err.Error()) }
+		opts.OnError = func(err error) {
+			if err != nil {
+				mp.out.Error(err.Error())
+			}
+		}
 	}
 
 	if err = mp.init(relationships); err != nil {
-		if closeErr := mp.closeResources(); closeErr != nil {
-			return nil, stderrors.Join(err, closeErr)
-		}
-
-		return nil, err
+		return nil, stderrors.Join(err, mp.closeResources())
 	}
 
 	return mp, nil
@@ -120,7 +120,8 @@ type Mojura[T Value] struct {
 	relationships [][]byte
 
 	// Closed state
-	closed bool
+	closed   bool
+	dbClosed bool
 }
 
 func (m *Mojura[T]) init(relationships []string) (err error) {
@@ -133,7 +134,7 @@ func (m *Mojura[T]) init(relationships []string) (err error) {
 	m.relationships = getRelationshipsAsBytes(relationships)
 
 	if err = m.db.Transaction(m.initBuckets); err != nil {
-		return err
+		return fmt.Errorf("error initializing buckets: %w", err)
 	}
 
 	switch {
@@ -161,24 +162,28 @@ func (m *Mojura[T]) closeResources() (err error) {
 		cErr = m.p.Close()
 	}
 
+	m.mux.Lock()
+	m.closed = true
+	m.dbClosed = true
 	if m.db != nil {
 		dbErr = m.db.Close()
 	}
+	m.mux.Unlock()
 
 	return stderrors.Join(cErr, dbErr)
 }
 
 func (m *Mojura[T]) initBuckets(txn backend.Transaction) (err error) {
 	if _, err = txn.GetOrCreateBucket(entriesBktKey); err != nil {
-		return
+		return err
 	}
 
 	if _, err = txn.GetOrCreateBucket(lookupsBktKey); err != nil {
-		return
+		return err
 	}
 
 	if _, err = txn.GetOrCreateBucket(metaBktKey); err != nil {
-		return
+		return err
 	}
 
 	return m.initRelationshipsBuckets(txn)
@@ -187,16 +192,16 @@ func (m *Mojura[T]) initBuckets(txn backend.Transaction) (err error) {
 func (m *Mojura[T]) initRelationshipsBuckets(txn backend.Transaction) (err error) {
 	var relationshipsBkt backend.Bucket
 	if relationshipsBkt, err = txn.GetOrCreateBucket(relationshipsBktKey); err != nil {
-		return
+		return err
 	}
 
 	for _, relationship := range m.relationships {
 		if _, err = relationshipsBkt.GetOrCreateBucket(relationship); err != nil {
-			return
+			return err
 		}
 	}
 
-	return
+	return nil
 }
 
 func (m *Mojura[T]) primaryInitialization() (err error) {
@@ -219,8 +224,17 @@ func (m *Mojura[T]) mirrorInitialization() (err error) {
 		return nil
 	}
 
-	if m.c, err = kiroku.NewConsumer(m.opts.Options, m.opts.Source, m.onImport); err != nil {
-		return fmt.Errorf("error initializing kiroku: %w", err)
+	var c *kiroku.Consumer
+	if c, err = kiroku.NewConsumer(m.opts.Options, m.opts.Source, m.onImport); err != nil {
+		if c != nil {
+			m.c = c
+		}
+
+		return fmt.Errorf("error initializing consumer: %w", err)
+	}
+
+	if c != nil {
+		m.c = c
 	}
 
 	return nil
@@ -229,7 +243,7 @@ func (m *Mojura[T]) mirrorInitialization() (err error) {
 func (m *Mojura[T]) buildHistory() (err error) {
 	var meta kiroku.Meta
 	if meta, err = m.p.Meta(); err != nil {
-		return err
+		return fmt.Errorf("error getting kiroku meta: %w", err)
 	}
 
 	if meta.LastProcessedTimestamp > 0 {
@@ -241,7 +255,7 @@ func (m *Mojura[T]) buildHistory() (err error) {
 		hasEntries, err = m.hasEntries(txn)
 		return err
 	}); err != nil {
-		return err
+		return fmt.Errorf("error checking entries: %w", err)
 	}
 
 	if !hasEntries {
@@ -257,7 +271,7 @@ func (m *Mojura[T]) buildHistory() (err error) {
 
 		return nil
 	}); err != nil {
-		return err
+		return fmt.Errorf("error building history: %w", err)
 	}
 
 	m.out.Info("Appended %d blocks to the history file", n)
@@ -339,23 +353,23 @@ func (m *Mojura[T]) unmarshal(bs []byte, val interface{}) (err error) {
 
 func (m *Mojura[T]) newValueFromBytes(bs []byte) (val T, err error) {
 	err = m.unmarshal(bs, &val)
-	return
+	return val, err
 }
 
 func (m *Mojura[T]) onImport(t kiroku.Type, r *kiroku.Reader) (err error) {
 	if err = m.importTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		return m.importReader(txn, t, r)
 	}); err != nil {
-		return
+		return err
 	}
 
 	if m.opts.OnImport == nil {
-		return
+		return nil
 	}
 
 	ar := action.MakeReader(r)
 	m.opts.OnImport(t, &ar)
-	return
+	return nil
 }
 
 func (m *Mojura[T]) importReader(txn *Transaction[T], t kiroku.Type, r *kiroku.Reader) (err error) {
@@ -396,41 +410,41 @@ func (m *Mojura[T]) transaction(fn func(backend.Transaction, *kiroku.Transaction
 }
 
 func (m *Mojura[T]) runTransaction(ctx context.Context, txn backend.Transaction, bw action.BlockWriter, fn TransactionFn[T]) (t Transaction[T], err error) {
-	t = newTransaction(ctx, m, txn, bw)
+	t = makeTransaction(ctx, m, txn, bw)
+	if err = t.cc.isDone(); err != nil {
+		return t, err
+	}
+
 	if bw != nil {
 		// We only need to load meta for write transactions
 		if err = t.loadMeta(); err != nil {
 			return t, err
 		}
-		defer func() {
-			if err == nil {
-				err = t.saveMeta()
-			}
-		}()
 	}
-	errCh := make(chan error, 1)
 
-	// Call function from within goroutine
-	go func() {
-		// Pass returning error to error channel
-		errCh <- fn(&t)
-	}()
+	if err = fn(&t); err != nil {
+		return t, err
+	}
 
-	select {
-	case err = <-errCh:
-	case <-t.cc.Done():
-		// Context is done, attempt to set error from Context
-		if err = t.cc.Err(); err != nil {
-			return t, err
-		}
+	if err = t.cc.isDone(); err != nil {
+		return t, err
+	}
 
-		err = ErrContextCancelled
+	if bw != nil {
+		err = t.saveMeta()
 	}
 
 	return t, err
 }
 
 func (m *Mojura[T]) importTransaction(ctx context.Context, fn func(*Transaction[T]) error) (err error) {
+	m.mux.RLock()
+	defer m.mux.RUnlock()
+
+	if m.dbClosed {
+		return errors.ErrIsClosed
+	}
+
 	return m.db.Transaction(func(txn backend.Transaction) (err error) {
 		var t Transaction[T]
 		defer t.teardown()
@@ -451,7 +465,7 @@ func (m *Mojura[T]) hasEntries(txn *Transaction[T]) (ok bool, err error) {
 func (m *Mojura[T]) copyEntries(txn *Transaction[T]) (err error) {
 	var bkt backend.Bucket
 	if bkt, err = txn.getEntriesBucket(); err != nil {
-		return err
+		return fmt.Errorf("error getting entries bucket: %w", err)
 	}
 
 	writeFn := func(ss *kiroku.Snapshot) (err error) {
@@ -473,12 +487,16 @@ func (m *Mojura[T]) copyEntries(txn *Transaction[T]) (err error) {
 }
 
 func (m *Mojura[T]) reindex(txn *Transaction[T]) (err error) {
+	if err = txn.cc.isDone(); err != nil {
+		return err
+	}
+
 	if err = txn.txn.DeleteBucket(relationshipsBktKey); err != nil {
-		return
+		return err
 	}
 
 	if err = m.initRelationshipsBuckets(txn.txn); err != nil {
-		return
+		return err
 	}
 
 	fn := func(entryID string, t T) (err error) {
@@ -492,121 +510,108 @@ func (m *Mojura[T]) reindex(txn *Transaction[T]) (err error) {
 // It mutates val's ID and timestamps. Explicit IDs written with Put do not advance
 // the counter and can be overwritten by later generated IDs.
 func (m *Mojura[T]) New(val T) (created T, err error) {
-	if m.opts.IsMirror {
-		err = ErrMirrorCannotPerformWriteActions
-		return
-	}
-
 	err = m.Transaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		created, err = txn.new(val)
-		return
+		return err
 	})
 
-	return
+	return created, err
 }
 
 // Exists reports whether an entry is stored at entryID.
 func (m *Mojura[T]) Exists(entryID string) (exists bool, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		exists, err = txn.exists([]byte(entryID))
-		return
+		return err
 	})
 
-	return
+	return exists, err
 }
 
 // Get will attempt to get an entry by ID
 func (m *Mojura[T]) Get(entryID string) (val T, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		val, err = txn.get([]byte(entryID))
-		return
+		return err
 	})
 
-	return
+	return val, err
 }
 
 // GetFiltered will attempt to get the filtered entries
 func (m *Mojura[T]) GetFiltered(o *FilteringOpts) (filtered []T, lastID string, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		filtered, lastID, err = txn.GetFiltered(o)
-		return
+		return err
 	})
 
-	return
+	return filtered, lastID, err
 }
 
 // GetFilteredIDs will attempt to get the filtered entry IDs
 func (m *Mojura[T]) GetFilteredIDs(o *FilteringOpts) (filtered []string, lastID string, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		filtered, lastID, err = txn.GetFilteredIDs(o)
-		return
+		return err
 	})
 
-	return
+	return filtered, lastID, err
 }
 
 // AppendFiltered will attempt to append all entries associated with a set of given filters
 func (m *Mojura[T]) AppendFiltered(in []T, o *FilteringOpts) (filtered []T, lastID string, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		filtered, lastID, err = txn.appendFiltered(in, o)
-		return
+		return err
 	})
 
-	return
+	return filtered, lastID, err
 }
 
 // AppendFilteredIDs will attempt to append all entry IDs associated with a set of given filters
 func (m *Mojura[T]) AppendFilteredIDs(in []string, o *FilteringOpts) (filtered []string, lastID string, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		filtered, lastID, err = txn.appendFilteredIDs(in, o)
-		return
+		return err
 	})
 
-	return
+	return filtered, lastID, err
 }
 
-// GetFirst will attempt to get the first entry which matches the provided filters
-// The options must be non-nil. It returns ErrEntryNotFound if no match is found.
+// GetFirst gets the first entry which matches the provided filters.
+// Nil options default to &FilteringOpts{}. It returns ErrEntryNotFound if no match is found.
 func (m *Mojura[T]) GetFirst(o *FilteringOpts) (val T, err error) {
-	if err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
+	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		val, err = txn.getFirst(o)
-		return
-	}); err != nil {
-		return
-	}
+		return err
+	})
 
-	return
+	return val, err
 }
 
-// GetLast will attempt to get the last entry which matches the provided filters
-// The options must be non-nil. It returns ErrEntryNotFound if no match is found.
+// GetLast gets the last entry which matches the provided filters.
+// Nil options default to &FilteringOpts{}. It returns ErrEntryNotFound if no match is found.
 func (m *Mojura[T]) GetLast(o *FilteringOpts) (val T, err error) {
-	if err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
+	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		val, err = txn.getLast(o)
-		return
-	}); err != nil {
-		return
-	}
+		return err
+	})
 
-	return
+	return val, err
 }
 
 // ForEach will iterate through each of the entries
 func (m *Mojura[T]) ForEach(fn ForEachFn[T], o *FilteringOpts) (err error) {
-	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
+	return m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		return txn.ForEach(fn, o)
 	})
-
-	return
 }
 
 // ForEachID will iterate through each of the entry IDs
 func (m *Mojura[T]) ForEachID(fn ForEachIDFn, o *FilteringOpts) (err error) {
-	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
+	return m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		return txn.ForEachID(fn, o)
 	})
-
-	return
 }
 
 // Cursor will return an iterating cursor
@@ -614,62 +619,47 @@ func (m *Mojura[T]) Cursor(fn func(Cursor[T]) error, fs ...Filter) (err error) {
 	if err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		var c Cursor[T]
 		if c, err = txn.cursor(fs); err != nil {
-			return
+			return err
 		}
 
 		return fn(c)
-	}); err == Break {
-		err = nil
+	}); stderrors.Is(err, Break) {
+		return nil
 	}
 
-	return
+	return err
 }
 
 // Put inserts or replaces val at entryID and updates its relationship indexes.
 // It mutates val's ID/timestamps and does not advance the generated-ID counter.
 // Use Update when the entry must already exist.
 func (m *Mojura[T]) Put(entryID string, val T) (updated T, err error) {
-	if m.opts.IsMirror {
-		err = ErrMirrorCannotPerformWriteActions
-		return
-	}
-
 	err = m.Transaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		updated, err = txn.put([]byte(entryID), val)
-		return
+		return err
 	})
 
-	return
+	return updated, err
 }
 
 // Update will attempt to edit an entry by ID
 func (m *Mojura[T]) Update(entryID string, fn UpdateFn[T]) (updated T, err error) {
-	if m.opts.IsMirror {
-		err = ErrMirrorCannotPerformWriteActions
-		return
-	}
-
 	err = m.Transaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		updated, err = txn.update([]byte(entryID), fn)
-		return
+		return err
 	})
 
-	return
+	return updated, err
 }
 
 // Delete removes an existing entry and its relationship memberships.
 func (m *Mojura[T]) Delete(entryID string) (deleted T, err error) {
-	if m.opts.IsMirror {
-		err = ErrMirrorCannotPerformWriteActions
-		return
-	}
-
 	err = m.Transaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		deleted, err = txn.delete([]byte(entryID))
-		return
+		return err
 	})
 
-	return
+	return deleted, err
 }
 
 // Transaction runs fn in a backend write transaction with Kiroku history recording.
@@ -745,7 +735,7 @@ func (m *Mojura[T]) Snapshot(ctx context.Context) (err error) {
 	}
 
 	return m.db.ReadTransaction(func(btxn backend.Transaction) (err error) {
-		txn := newTransaction(ctx, m, btxn, nil)
+		txn := makeTransaction(ctx, m, btxn, nil)
 		defer txn.teardown()
 		return m.copyEntries(&txn)
 	})
@@ -766,7 +756,7 @@ func (m *Mojura[T]) Reindex(ctx context.Context) (err error) {
 	}
 
 	return m.db.Transaction(func(btxn backend.Transaction) (err error) {
-		txn := newTransaction(ctx, m, btxn, nil)
+		txn := makeTransaction(ctx, m, btxn, nil)
 		defer txn.teardown()
 		return m.reindex(&txn)
 	})
@@ -798,6 +788,7 @@ func (m *Mojura[T]) Close() (err error) {
 	}
 
 	m.mux.Lock()
+	m.dbClosed = true
 	var dbErr error
 	if db != nil {
 		dbErr = db.Close()

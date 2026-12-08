@@ -404,3 +404,129 @@ func Test_EncryptedJSONEncoder_Concurrent(t *testing.T) {
 
 	wg.Wait()
 }
+
+func Test_EncryptedJSONEncoder_CachedAndZeroValueFallback(t *testing.T) {
+	type payload struct {
+		Name string `json:"name"`
+	}
+
+	enc, err := NewEncryptedJSONEncoder("0123456789abcdef")
+	if err != nil {
+		t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
+	}
+
+	if enc.aead == nil {
+		t.Fatal("NewEncryptedJSONEncoder() did not cache AEAD")
+	}
+
+	zeroEnc := &EncryptedJSONEncoder{key: []byte("0123456789abcdef")}
+	var wg sync.WaitGroup
+	wg.Add(4)
+	for range 4 {
+		go func() {
+			defer wg.Done()
+			in := payload{Name: "fallback"}
+			bs, err := zeroEnc.Marshal(in)
+			if err != nil {
+				t.Errorf("Marshal() with zero-value AEAD failed: %v", err)
+				return
+			}
+
+			var out payload
+			if err := zeroEnc.Unmarshal(bs, &out); err != nil {
+				t.Errorf("Unmarshal() with zero-value AEAD failed: %v", err)
+				return
+			}
+
+			if out != in {
+				t.Errorf("Unmarshal() = %+v, want %+v", out, in)
+			}
+		}()
+	}
+
+	wg.Wait()
+
+	invalidZero := &EncryptedJSONEncoder{key: []byte("bad")}
+	if _, err := invalidZero.Marshal(payload{Name: "bad"}); err == nil {
+		t.Fatal("Marshal() with invalid key succeeded unexpectedly")
+	}
+}
+
+func Test_EncryptedJSONEncoder_ZeroValueAndInvalidKeyErrors(t *testing.T) {
+	type payload struct {
+		Name string `json:"name"`
+	}
+
+	type testcase struct {
+		name      string
+		enc       *EncryptedJSONEncoder
+		in        []byte
+		wantPlain bool
+	}
+
+	var tests = []testcase{
+		{
+			name: "zero-value encoder",
+			enc:  &EncryptedJSONEncoder{},
+			in:   []byte("not-json-ciphertext"),
+		},
+		{
+			name: "short key encoder",
+			enc:  &EncryptedJSONEncoder{key: []byte("bad")},
+			in:   []byte("not-json-ciphertext"),
+		},
+		{
+			name: "long key encoder",
+			enc:  &EncryptedJSONEncoder{key: []byte("012345678901234567890123456789012")},
+			in:   []byte("not-json-ciphertext"),
+		},
+		{
+			name:      "zero-value encoder falls back to valid plaintext JSON",
+			enc:       &EncryptedJSONEncoder{},
+			in:        []byte(`{"name":"plain"}`),
+			wantPlain: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := tt.enc.getAEAD(); err == nil || !strings.Contains(err.Error(), "create AES cipher:") {
+				t.Fatalf("getAEAD() error = %v, want create AES cipher context", err)
+			}
+
+			if _, err := tt.enc.encrypt([]byte(`{"name":"x"}`)); err == nil || !strings.Contains(err.Error(), "create AES cipher:") {
+				t.Fatalf("encrypt() error = %v, want create AES cipher context", err)
+			}
+
+			if _, err := tt.enc.decrypt(tt.in); err == nil || !strings.Contains(err.Error(), "create AES cipher:") {
+				t.Fatalf("decrypt() error = %v, want create AES cipher context", err)
+			}
+
+			if _, err := tt.enc.Marshal(payload{Name: "x"}); err == nil || !strings.Contains(err.Error(), "create AES cipher:") {
+				t.Fatalf("Marshal() error = %v, want create AES cipher context", err)
+			}
+
+			var out payload
+			var err error
+			err = tt.enc.Unmarshal(tt.in, &out)
+			switch tt.wantPlain {
+			case true:
+				if err != nil {
+					t.Fatalf("Unmarshal(plain) error = %v, want nil", err)
+				}
+
+				if out.Name != "plain" {
+					t.Fatalf("Unmarshal(plain).Name = %q, want %q", out.Name, "plain")
+				}
+			default:
+				if err == nil {
+					t.Fatal("Unmarshal() succeeded unexpectedly")
+				}
+
+				if !strings.Contains(err.Error(), "create AES cipher:") || !strings.Contains(err.Error(), "invalid character") {
+					t.Fatalf("Unmarshal() error = %q, want joined cipher and json error", err.Error())
+				}
+			}
+		})
+	}
+}

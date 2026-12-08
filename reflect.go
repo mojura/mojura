@@ -21,17 +21,17 @@ func makeWithoutReflect[T any]() (out T) {
 	return out
 }
 
-func makeWithReflect[T any](typ reflect.Type, kind reflect.Kind) func() T {
+func makeWithReflect[T any](typ reflect.Type, kind reflect.Kind) (out func() T) {
 	types := getTypes(typ, kind)
-	return func() (out T) {
-		val := reflect.ValueOf(&out).Elem()
+	return func() (res T) {
+		val := reflect.ValueOf(&res).Elem()
 		for _, elemType := range types {
 			created := reflect.New(elemType)
 			val.Set(created)
 			val = val.Elem()
 		}
 
-		return out
+		return res
 	}
 }
 
