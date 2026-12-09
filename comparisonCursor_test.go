@@ -1130,7 +1130,7 @@ func Test_comparisonCursor_Hardening(t *testing.T) {
 	})
 
 	t.Run("non-bucket keys return Break", func(t *testing.T) {
-		m := newCursorsTestDB(t)
+		m := newCursorsMemTestDB(t)
 		seedCursorsTestEntriesWithIDs(t, m,
 			[]string{"00000001"},
 			[]testStruct{makeTestStruct("user_1", "c1", "g1", "v1")},

@@ -1,11 +1,15 @@
 package mojura
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
+	"sort"
+	"sync"
 	"testing"
 
+	"github.com/mojura/backend"
 	"github.com/mojura/mojura/filters"
 )
 
@@ -19,6 +23,26 @@ func newCursorsTestDB(t *testing.T) (m *Mojura[*testStruct]) {
 		err  error
 	)
 
+	if m, err = New[*testStruct](opts, "users", "contacts", "groups", "tags"); err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = m.Close()
+	})
+
+	return m
+}
+
+func newCursorsMemTestDB(t *testing.T) (m *Mojura[*testStruct]) {
+	t.Helper()
+	var (
+		dir  = t.TempDir()
+		opts = MakeOpts("cursors_mem_test", dir)
+		err  error
+	)
+
+	opts.Initializer = newMemBackendInitializer()
 	if m, err = New[*testStruct](opts, "users", "contacts", "groups", "tags"); err != nil {
 		t.Fatalf("New() failed: %v", err)
 	}
@@ -2805,4 +2829,224 @@ func Test_Base_And_MultiCursor_Hardening(t *testing.T) {
 			t.Fatalf("ReadTransaction() failed: %v", err)
 		}
 	})
+}
+
+func newMemBackendInitializer() (out *memBackendInitializer) {
+	var init memBackendInitializer
+	return &init
+}
+
+type memBackendInitializer struct{}
+
+func (i *memBackendInitializer) New(string) (db backend.Backend, err error) {
+	return newMemBackend(), nil
+}
+
+func newMemBackend() (out *memBackend) {
+	var b memBackend
+	b.root = newMemBackendBucket()
+	return &b
+}
+
+type memBackend struct {
+	mux  sync.Mutex
+	root *memBackendBucket
+}
+
+func (b *memBackend) Transaction(fn func(backend.Transaction) error) (err error) {
+	b.mux.Lock()
+	defer b.mux.Unlock()
+	txn := memBackendTxn{root: b.root}
+	return fn(&txn)
+}
+
+func (b *memBackend) ReadTransaction(fn func(backend.Transaction) error) (err error) {
+	b.mux.Lock()
+	defer b.mux.Unlock()
+	txn := memBackendTxn{root: b.root}
+	return fn(&txn)
+}
+
+func (b *memBackend) Close() (err error) {
+	return nil
+}
+
+type memBackendTxn struct {
+	root *memBackendBucket
+}
+
+func (t *memBackendTxn) GetBucket(key []byte) (bkt backend.Bucket) {
+	return t.root.GetBucket(key)
+}
+
+func (t *memBackendTxn) GetOrCreateBucket(key []byte) (bkt backend.Bucket, err error) {
+	return t.root.GetOrCreateBucket(key)
+}
+
+func (t *memBackendTxn) DeleteBucket(key []byte) (err error) {
+	return t.root.DeleteBucket(key)
+}
+
+func newMemBackendBucket() (out *memBackendBucket) {
+	var b memBackendBucket
+	b.data = make(map[string][]byte)
+	b.subBuckets = make(map[string]*memBackendBucket)
+	return &b
+}
+
+type memBackendBucket struct {
+	data       map[string][]byte
+	subBuckets map[string]*memBackendBucket
+}
+
+func (b *memBackendBucket) GetBucket(key []byte) (bkt backend.Bucket) {
+	sub, ok := b.subBuckets[string(key)]
+	if !ok {
+		return nil
+	}
+
+	return sub
+}
+
+func (b *memBackendBucket) GetOrCreateBucket(key []byte) (bkt backend.Bucket, err error) {
+	k := string(key)
+	if sub, ok := b.subBuckets[k]; ok {
+		return sub, nil
+	}
+
+	sub := newMemBackendBucket()
+	b.subBuckets[k] = sub
+	return sub, nil
+}
+
+func (b *memBackendBucket) DeleteBucket(key []byte) (err error) {
+	delete(b.subBuckets, string(key))
+	return nil
+}
+
+func (b *memBackendBucket) Get(key []byte) (value []byte) {
+	val, ok := b.data[string(key)]
+	if !ok {
+		return nil
+	}
+
+	return bytes.Clone(val)
+}
+
+func (b *memBackendBucket) Put(key, value []byte) (err error) {
+	b.data[string(key)] = bytes.Clone(value)
+	return nil
+}
+
+func (b *memBackendBucket) Delete(key []byte) (err error) {
+	delete(b.data, string(key))
+	return nil
+}
+
+func (b *memBackendBucket) ForEach(fn func(key, value []byte) error) (err error) {
+	keys := make([]string, 0, len(b.data))
+	for k := range b.data {
+		keys = append(keys, k)
+	}
+
+	sort.Strings(keys)
+	for _, k := range keys {
+		if err = fn([]byte(k), bytes.Clone(b.data[k])); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (b *memBackendBucket) Cursor() (cur backend.Cursor) {
+	items := make([]memCursorItem, 0, len(b.data)+len(b.subBuckets))
+	for k, v := range b.data {
+		items = append(items, memCursorItem{
+			key: []byte(k),
+			val: bytes.Clone(v),
+		})
+	}
+
+	for k := range b.subBuckets {
+		items = append(items, memCursorItem{
+			key: []byte(k),
+		})
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		return bytes.Compare(items[i].key, items[j].key) < 0
+	})
+
+	return newMemBackendCursor(items)
+}
+
+type memCursorItem struct {
+	key []byte
+	val []byte
+}
+
+func newMemBackendCursor(items []memCursorItem) (out *memBackendCursor) {
+	var c memBackendCursor
+	c.items = items
+	c.idx = -1
+	return &c
+}
+
+type memBackendCursor struct {
+	items []memCursorItem
+	idx   int
+}
+
+func (c *memBackendCursor) First() (key, value []byte) {
+	if len(c.items) == 0 {
+		c.idx = -1
+		return nil, nil
+	}
+
+	c.idx = 0
+	return c.items[0].key, c.items[0].val
+}
+
+func (c *memBackendCursor) Last() (key, value []byte) {
+	if len(c.items) == 0 {
+		c.idx = -1
+		return nil, nil
+	}
+
+	c.idx = len(c.items) - 1
+	return c.items[c.idx].key, c.items[c.idx].val
+}
+
+func (c *memBackendCursor) Seek(seekTo []byte) (key, value []byte) {
+	idx := sort.Search(len(c.items), func(i int) bool {
+		return bytes.Compare(c.items[i].key, seekTo) >= 0
+	})
+	if idx >= len(c.items) {
+		c.idx = len(c.items)
+		return nil, nil
+	}
+
+	c.idx = idx
+	return c.items[idx].key, c.items[idx].val
+}
+
+func (c *memBackendCursor) Next() (key, value []byte) {
+	if c.idx+1 >= len(c.items) {
+		c.idx = len(c.items)
+		return nil, nil
+	}
+
+	c.idx++
+	return c.items[c.idx].key, c.items[c.idx].val
+}
+
+func (c *memBackendCursor) Prev() (key, value []byte) {
+	if c.idx <= 0 || c.idx >= len(c.items) {
+		c.idx = -1
+		return nil, nil
+	}
+
+	c.idx--
+	return c.items[c.idx].key, c.items[c.idx].val
 }

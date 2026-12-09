@@ -89,7 +89,7 @@ func TestMojura_New_with_database_build(t *testing.T) {
 	}
 
 	filename := path.Join(testDir, "test.bdb")
-	if err = os.Remove(filename); err != nil {
+	if err = os.RemoveAll(filename); err != nil {
 		t.Fatal(err)
 	}
 
@@ -193,7 +193,7 @@ func TestMojura_New_with_history_and_database_build(t *testing.T) {
 	}
 
 	filename = path.Join(testDir, "test.bdb")
-	if err = os.Remove(filename); err != nil {
+	if err = os.RemoveAll(filename); err != nil {
 		t.Fatal(err)
 	}
 
@@ -409,7 +409,7 @@ func TestMojura_Get_context(t *testing.T) {
 			}
 
 			return
-		}); err != tc.err {
+		}); !errors.Is(err, tc.err) {
 			t.Fatalf("invalid error, expected %v and received %v [test case %+v]", tc.err, err, tc)
 		}
 	}
@@ -1418,7 +1418,7 @@ func TestMojura_GetFirst_with_multiple_filters(t *testing.T) {
 		}
 
 		var match *testStruct
-		if match, err = c.GetFirst(&o); err != tc.err {
+		if match, err = c.GetFirst(&o); !errors.Is(err, tc.err) {
 			t.Fatalf("invalid error, expected <%v> and received <%v> (test #%d)", tc.err, err, i)
 		}
 
@@ -1562,7 +1562,7 @@ func TestMojura_GetLast_with_multiple_filters(t *testing.T) {
 		}
 
 		var match *testStruct
-		if match, err = c.GetLast(&o); err != tc.err {
+		if match, err = c.GetLast(&o); !errors.Is(err, tc.err) {
 			t.Fatalf("invalid error, expected <%v> and received <%v> (test #%d)", tc.err, err, i)
 		}
 

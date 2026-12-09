@@ -816,7 +816,34 @@ func Test_inverseMatchCursor_Hardening(t *testing.T) {
 				t.Fatalf("SeekForward(user_1, 99999999) = (%q, %v), want 00000003", string(id), err)
 			}
 
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+
+		memDB := newCursorsMemTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, memDB,
+			[]string{"00000000", "00000001", "00000002", "00000003"},
+			[]testStruct{
+				makeTestStruct("user_0", "c0", "g0", "v0"),
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+				makeTestStruct("user_2", "c2", "g2", "v2"),
+				makeTestStruct("user_3", "c3", "g3", "v3"),
+			},
+		)
+		deleteCursorsTestEntries(t, memDB, "00000002")
+		ensureEmptySubBuckets(t, memDB, "users", "user_2")
+
+		err = memDB.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur *inverseMatchCursor[*testStruct]
+			if cur, err = newInverseMatchCursor(txn, filters.InverseMatch("users", "user_9")); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
 			// SeekReverse on empty non-target bucket user_2 falls back via setPrevCursor to user_1.
+			var id []byte
 			if id, err = cur.SeekReverse([]byte("user_2"), []byte("00000000")); err != nil || string(id) != "00000001" {
 				t.Fatalf("SeekReverse(user_2, 00000000) = (%q, %v), want 00000001", string(id), err)
 			}
@@ -824,12 +851,12 @@ func Test_inverseMatchCursor_Hardening(t *testing.T) {
 			return nil
 		})
 		if err != nil {
-			t.Fatalf("ReadTransaction() failed: %v", err)
+			t.Fatalf("ReadTransaction(memDB) failed: %v", err)
 		}
 	})
 
 	t.Run("non-bucket keys return Break across traversal and seek", func(t *testing.T) {
-		m := newCursorsTestDB(t)
+		m := newCursorsMemTestDB(t)
 		seedCursorsTestEntriesWithIDs(t, m,
 			[]string{"00000001"},
 			[]testStruct{makeTestStruct("user_1", "c1", "g1", "v1")},
