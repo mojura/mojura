@@ -45,6 +45,10 @@ func (t *Transaction[T]) getRelationshipBucket(relationship []byte) (bkt backend
 		return nil, ErrNotInitialized
 	}
 
+	if t.m != nil && !t.m.hasRelationship(relationship) {
+		return nil, ErrRelationshipNotFound
+	}
+
 	if bkt = relationshipsBkt.GetBucket(relationship); bkt == nil {
 		return nil, ErrRelationshipNotFound
 	}
