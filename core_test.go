@@ -1925,6 +1925,22 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 		if err := metaPutTxn.saveMeta(); !errors.Is(err, putErr) {
 			t.Fatalf("saveMeta(putErr) = %v, want %v", err, putErr)
 		}
+
+		memDB := newCursorsMemTestDB(t)
+		if err := memDB.Transaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			relsBkt := txn.txn.GetBucket(relationshipsBktKey)
+			if err = relsBkt.DeleteBucket([]byte("users")); err != nil {
+				return err
+			}
+
+			if _, err = txn.getRelationshipBucket([]byte("users")); !errors.Is(err, ErrRelationshipNotFound) {
+				t.Fatalf("getRelationshipBucket(deleted) = %v, want ErrRelationshipNotFound", err)
+			}
+
+			return nil
+		}); err != nil {
+			t.Fatalf("Transaction(deleted relationship bucket) failed: %v", err)
+		}
 	})
 
 	t.Run("relationships and delete error paths", func(t *testing.T) {
