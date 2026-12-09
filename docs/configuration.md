@@ -3,7 +3,7 @@
 Mojura is configured in Go through [Opts](../opts.go). TOML tags describe fields;
 this repository does not load TOML/JSON files, read environment variables, or parse
 command-line flags. Defaults and dependency behavior below match [go.mod](../go.mod):
-Kiroku v1.0.1, backend v0.2.1, and the Bolt adapter v0.2.1.
+Kiroku v1.0.1, backend v0.2.1, and the Kura adapter v1.0.0.
 
 ## Opening a database
 
@@ -14,8 +14,8 @@ count, opens the backend, creates buckets, and initializes history/replication.
 `opts.Validate()` can also be called explicitly before `New`.
 
 Both `Name` and `Dir` are required. Create `Dir` before calling `New`; the default
-Bolt backend opens the database file before Kiroku initialization and does not
-create its parent directory. Relative paths are resolved against the process
+Kura backend opens or creates the store directory before Kiroku initialization and
+does not create its parent directory. Relative paths are resolved against the process
 working directory. Use a separate directory for each primary or mirror instance.
 
 `Namespace`, when non-empty, makes `FullName()` return `namespace_name`; otherwise
@@ -33,7 +33,7 @@ must match to share source history, while their local directories must differ.
 | `RetryBatchFail` | `true` via `MakeOpts` (`false` for zero-value `Opts{}`) | Retries earlier callbacks in a batch when a later callback fails. |
 | `IsMirror` | `false` | Runs a Kiroku consumer instead of a producer and rejects public write operations. |
 | `IgnoreEmptyRelationshipKeys` | `false` (unused) | Legacy field; empty relationship IDs are always skipped. |
-| `Initializer` | `bolt.New()` | Implements `backend.Initializer`. The default Bolt adapter uses a 1-second file-lock timeout and file mode `0644`. |
+| `Initializer` | `kura.New()` | Implements `backend.Initializer`. The default Kura adapter uses `kura.Options{}` defaults (`SyncFull`, hot-read value checksums disabled) and store directory mode `0700`. |
 | `Encoder` | `&JSONEncoder{}` | Encodes and decodes entry payloads. Nil selects `JSONEncoder`. |
 | `Source` | `nil` | Optional `kiroku.Source` for exporting/importing history. A nil source does not configure a retained backup. |
 | `OnImport` | `nil` | Called with the Kiroku file type and an `*action.Reader` after a successful import into the backend. |
@@ -67,8 +67,8 @@ as `Name` cannot be keyed directly in an `Opts{...}` literal.
 
 ## Backend and files
 
-The default backend is `github.com/mojura-backends/bolt`, using
-`github.com/gdbu/bolt` v1.4.0. A custom backend must implement the interfaces in
+The default backend is `github.com/mojura-backends/kura`, using
+`github.com/mojura/kura` v1.2.0. A custom backend must implement the interfaces in
 `github.com/mojura/backend`: initialization, read/write transactions, nested
 buckets, byte-key CRUD, and ordered cursors. Mojura relies on transactional
 rollback, lexically ordered keys, forward seek behavior, and storing relationship
@@ -78,7 +78,7 @@ For full name `messages`, local files in `Dir` are:
 
 | Path relative to `Dir` | Purpose |
 | --- | --- |
-| `messages.bdb` | Backend database containing encoded entries, relationship indexes, and next-ID metadata. Custom initializers receive this filename. |
+| `messages.bdb` | Backend store directory (for the default Kura backend) or database file containing encoded entries, relationship indexes, and next-ID metadata. Custom initializers receive this path. |
 | `messages.kir` | Kiroku mapped metadata. |
 | `messages.<timestamp>.<type>.kir` | Kiroku temporary, chunk, or snapshot files during processing. |
 
@@ -141,7 +141,7 @@ source, it opens and serves existing local data without synchronizing. Read
 operations work on mirrors, while `New`, `Put`, `Update`, `Delete`, `Transaction`,
 `Batch`, `Snapshot`, and `Reindex` return `ErrMirrorCannotPerformWriteActions`.
 Opening a mirror still opens a writable backend and initializes buckets (it is not
-a read-only Bolt open).
+a read-only backend open).
 
 `Snapshot(ctx)` writes currently stored entry bytes to a Kiroku snapshot on a
 primary; export to `Source` is handled by Kiroku and may complete after `Snapshot`

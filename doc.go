@@ -1,5 +1,5 @@
 // Package mojura stores generic Go values with relationship indexes in a
-// transactional backend. The default backend is Bolt; Kiroku handles history,
+// transactional backend. The default backend is Kura; Kiroku handles history,
 // snapshots, and optional replication sources.
 //
 // Embed Entry by value in a concrete type and open the database with New using
