@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mojura-backends/bolt"
+	"github.com/mojura-backends/kura"
 	"github.com/mojura/backend"
 	"github.com/mojura/kiroku"
 	"github.com/mojura/mojura/action"
@@ -32,7 +32,7 @@ var defaultOpts = Opts{
 	MaxBatchDuration: DefaultMaxBatchDuration,
 	RetryBatchFail:   DefaultRetryBatchFail,
 
-	Initializer: bolt.New(),
+	Initializer: kura.New(),
 	Encoder:     &JSONEncoder{},
 }
 
@@ -64,7 +64,7 @@ type Opts struct {
 	// IgnoreEmptyRelationshipKeys is unused; empty relationship IDs are always skipped.
 	IgnoreEmptyRelationshipKeys bool `toml:"ignore_empty_relationship_keys"`
 
-	// Initializer opens the backend; nil selects the default Bolt adapter.
+	// Initializer opens the backend; nil selects the default Kura adapter.
 	Initializer backend.Initializer
 	// Encoder serializes entry payloads; nil selects JSONEncoder.
 	Encoder Encoder

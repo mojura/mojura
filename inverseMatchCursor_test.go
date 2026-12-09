@@ -816,7 +816,34 @@ func Test_inverseMatchCursor_Hardening(t *testing.T) {
 				t.Fatalf("SeekForward(user_1, 99999999) = (%q, %v), want 00000003", string(id), err)
 			}
 
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+
+		memDB := newCursorsMemTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, memDB,
+			[]string{"00000000", "00000001", "00000002", "00000003"},
+			[]testStruct{
+				makeTestStruct("user_0", "c0", "g0", "v0"),
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+				makeTestStruct("user_2", "c2", "g2", "v2"),
+				makeTestStruct("user_3", "c3", "g3", "v3"),
+			},
+		)
+		deleteCursorsTestEntries(t, memDB, "00000002")
+		ensureEmptySubBuckets(t, memDB, "users", "user_2")
+
+		err = memDB.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur *inverseMatchCursor[*testStruct]
+			if cur, err = newInverseMatchCursor(txn, filters.InverseMatch("users", "user_9")); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
 			// SeekReverse on empty non-target bucket user_2 falls back via setPrevCursor to user_1.
+			var id []byte
 			if id, err = cur.SeekReverse([]byte("user_2"), []byte("00000000")); err != nil || string(id) != "00000001" {
 				t.Fatalf("SeekReverse(user_2, 00000000) = (%q, %v), want 00000001", string(id), err)
 			}
@@ -824,12 +851,12 @@ func Test_inverseMatchCursor_Hardening(t *testing.T) {
 			return nil
 		})
 		if err != nil {
-			t.Fatalf("ReadTransaction() failed: %v", err)
+			t.Fatalf("ReadTransaction(memDB) failed: %v", err)
 		}
 	})
 
 	t.Run("non-bucket keys return Break across traversal and seek", func(t *testing.T) {
-		m := newCursorsTestDB(t)
+		m := newCursorsMemTestDB(t)
 		seedCursorsTestEntriesWithIDs(t, m,
 			[]string{"00000001"},
 			[]testStruct{makeTestStruct("user_1", "c1", "g1", "v1")},
@@ -901,6 +928,89 @@ func Test_inverseMatchCursor_Hardening(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("missing target bucket and empty sub-buckets on mem backend", func(t *testing.T) {
+		m := newCursorsMemTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001", "00000002", "00000003"},
+			[]testStruct{
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+				makeTestStruct("user_2", "c2", "g2", "v2"),
+				makeTestStruct("user_3", "c3", "g3", "v3"),
+			},
+		)
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur *inverseMatchCursor[*testStruct]
+			if cur, err = newInverseMatchCursor(txn, filters.InverseMatch("users", "user_missing")); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
+			var ok bool
+			if ok, err = cur.HasForward([]byte("00000001")); err != nil || !ok {
+				t.Fatalf("HasForward(missing target) = (%v, %v), want (true, nil)", ok, err)
+			}
+
+			if ok, err = cur.HasReverse([]byte("00000002")); err != nil || !ok {
+				t.Fatalf("HasReverse(missing target) = (%v, %v), want (true, nil)", ok, err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction(missing target) failed: %v", err)
+		}
+
+		deleteCursorsTestEntries(t, m, "00000001", "00000003")
+		ensureEmptySubBuckets(t, m, "users", "user_1", "user_3")
+
+		err = m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur *inverseMatchCursor[*testStruct]
+			if cur, err = newInverseMatchCursor(txn, filters.InverseMatch("users", "user_9")); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
+			var id []byte
+			if id, err = cur.First(); err != nil || string(id) != "00000002" {
+				t.Fatalf("First() skipping empty sub-bucket = (%q, %v), want 00000002", string(id), err)
+			}
+
+			if id, err = cur.Last(); err != nil || string(id) != "00000002" {
+				t.Fatalf("Last() skipping empty sub-bucket = (%q, %v), want 00000002", string(id), err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction(mixed empty) failed: %v", err)
+		}
+
+		deleteCursorsTestEntries(t, m, "00000002")
+		ensureEmptySubBuckets(t, m, "users", "user_2")
+
+		err = m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur *inverseMatchCursor[*testStruct]
+			if cur, err = newInverseMatchCursor(txn, filters.InverseMatch("users", "user_9")); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
+			if _, err = cur.First(); err != Break {
+				t.Fatalf("First() on all-empty sub-buckets = %v, want Break", err)
+			}
+
+			if _, err = cur.Last(); err != Break {
+				t.Fatalf("Last() on all-empty sub-buckets = %v, want Break", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction(all-empty) failed: %v", err)
 		}
 	})
 }

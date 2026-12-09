@@ -1130,7 +1130,7 @@ func Test_comparisonCursor_Hardening(t *testing.T) {
 	})
 
 	t.Run("non-bucket keys return Break", func(t *testing.T) {
-		m := newCursorsTestDB(t)
+		m := newCursorsMemTestDB(t)
 		seedCursorsTestEntriesWithIDs(t, m,
 			[]string{"00000001"},
 			[]testStruct{makeTestStruct("user_1", "c1", "g1", "v1")},
@@ -1321,6 +1321,120 @@ func Test_comparisonCursor_Hardening(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("empty sub-buckets and bounded range on mem backend", func(t *testing.T) {
+		m := newCursorsMemTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001", "00000002"},
+			[]testStruct{
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+				makeTestStruct("user_2", "c2", "g2", "v2"),
+			},
+		)
+		deleteCursorsTestEntries(t, m, "00000001", "00000002")
+		ensureEmptySubBuckets(t, m, "users", "user_1", "user_2")
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var cur *comparisonCursor[*testStruct]
+			if cur, err = newKeyComparisonCursor(txn, filters.Comparison("users", nil)); err != nil {
+				return err
+			}
+			defer cur.teardown()
+
+			if _, err = cur.First(); err != Break {
+				t.Fatalf("First() on all-empty sub-buckets = %v, want Break", err)
+			}
+
+			if _, err = cur.Last(); err != Break {
+				t.Fatalf("Last() on all-empty sub-buckets = %v, want Break", err)
+			}
+
+			if _, err = cur.SeekReverse([]byte("user_2"), []byte("00000000")); err != Break {
+				t.Fatalf("SeekReverse() on all-empty sub-buckets = %v, want Break", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction(all-empty) failed: %v", err)
+		}
+
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001", "00000002", "00000003", "00000004", "00000005"},
+			[]testStruct{
+				makeTestStruct("user_1", "c1", "g1", "v1"),
+				makeTestStruct("user_2", "c2", "g2", "v2"),
+				makeTestStruct("user_3", "c3", "g3", "v3"),
+				makeTestStruct("user_4", "c4", "g4", "v4"),
+				makeTestStruct("user_5", "c5", "g5", "v5"),
+			},
+		)
+		deleteCursorsTestEntries(t, m, "00000002", "00000004")
+		ensureEmptySubBuckets(t, m, "users", "user_2", "user_4")
+
+		err = m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var (
+				unbounded      *comparisonCursor[*testStruct]
+				bounded        *comparisonCursor[*testStruct]
+				emptyRangeHead *comparisonCursor[*testStruct]
+				emptyRangeTail *comparisonCursor[*testStruct]
+				id             []byte
+			)
+
+			if unbounded, err = newKeyComparisonCursor(txn, filters.Comparison("users", nil)); err != nil {
+				return err
+			}
+			defer unbounded.teardown()
+
+			if id, err = unbounded.SeekForward([]byte("user_2"), []byte("00000000")); err != nil || string(id) != "00000003" {
+				t.Fatalf("SeekForward(user_2) = (%q, %v), want 00000003", string(id), err)
+			}
+
+			if id, err = unbounded.SeekReverse([]byte("user_4"), []byte("00000000")); err != nil || string(id) != "00000003" {
+				t.Fatalf("SeekReverse(user_4) = (%q, %v), want 00000003", string(id), err)
+			}
+
+			if bounded, err = newKeyComparisonCursor(txn, filters.Range("users", "user_2", "user_4")); err != nil {
+				return err
+			}
+			defer bounded.teardown()
+
+			if id, err = bounded.First(); err != nil || string(id) != "00000003" {
+				t.Fatalf("bounded.First() = (%q, %v), want 00000003", string(id), err)
+			}
+
+			if id, err = bounded.Last(); err != nil || string(id) != "00000003" {
+				t.Fatalf("bounded.Last() = (%q, %v), want 00000003", string(id), err)
+			}
+
+			if emptyRangeHead, err = newKeyComparisonCursor(txn, filters.Range("users", "user_2", "user_2")); err != nil {
+				return err
+			}
+			defer emptyRangeHead.teardown()
+
+			if _, err = emptyRangeHead.First(); err != Break {
+				t.Fatalf("emptyRangeHead.First() = %v, want Break", err)
+			}
+
+			if emptyRangeTail, err = newKeyComparisonCursor(txn, filters.Range("users", "user_4", "user_4")); err != nil {
+				return err
+			}
+			defer emptyRangeTail.teardown()
+
+			if _, err = emptyRangeTail.Last(); err != Break {
+				t.Fatalf("emptyRangeTail.Last() = %v, want Break", err)
+			}
+
+			if _, err = emptyRangeTail.SeekReverse([]byte("user_4"), []byte("00000000")); err != Break {
+				t.Fatalf("emptyRangeTail.SeekReverse(user_4) = %v, want Break", err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction(mixed) failed: %v", err)
 		}
 	})
 }

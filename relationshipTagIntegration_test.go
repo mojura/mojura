@@ -338,9 +338,11 @@ func Test_relationshipTag_Lifecycle(t *testing.T) {
 		t.Fatalf("DeleteBucket(relationships sub-buckets) failed: %v", err)
 	}
 
-	if _, _, err = m.GetFilteredIDs(NewFilteringOpts(filters.Match("users", "user_2"))); !errors.Is(err, ErrRelationshipNotFound) {
-		t.Fatalf("GetFilteredIDs(users) before Reindex error = %v, want ErrRelationshipNotFound", err)
-	}
+	assertFilteredIDs(t, m, "users", "user_2", nil)
+	assertFilteredIDs(t, m, "orgs", "org_2", nil)
+	assertFilteredIDs(t, m, "tags", "tag_b", nil)
+	assertFilteredIDs(t, m, "tenants", "tenant_3", nil)
+	assertFilteredIDs(t, m, "authors", "author_2", nil)
 
 	if err = m.Reindex(context.Background()); err != nil {
 		t.Fatalf("Reindex() failed: %v", err)

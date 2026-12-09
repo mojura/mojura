@@ -19,7 +19,7 @@ func newMatchCursor[T Value](txn *Transaction[T], f *filters.MatchFilter) (c fil
 
 	var match matchCursor[T]
 	bkt := parentBkt.GetBucket([]byte(f.RelationshipID))
-	if bkt == nil {
+	if bkt == nil || !hasEntries(bkt) {
 		return nopC, nil
 	}
 

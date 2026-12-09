@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/mojura/backend"
 	"github.com/mojura/mojura/filters"
 )
 
@@ -731,6 +732,44 @@ func Test_matchCursor_EdgeCases(t *testing.T) {
 
 			if ok, err := cur.HasForward([]byte("99999999")); err != nil || ok {
 				t.Fatalf("HasForward(99999999) = (%v, %v), want (false, nil)", ok, err)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("empty cursor First and Last return Break", func(t *testing.T) {
+		m := newCursorsMemTestDB(t)
+		seedCursorsTestEntriesWithIDs(t, m,
+			[]string{"00000001"},
+			[]testStruct{makeTestStruct("user_0", "c0", "g0", "v0")},
+		)
+		deleteCursorsTestEntries(t, m, "00000001")
+		ensureEmptySubBuckets(t, m, "users", "user_0")
+
+		err := m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			var parentBkt backend.Bucket
+			if parentBkt, err = txn.getRelationshipBucket([]byte("users")); err != nil {
+				return err
+			}
+
+			bkt := parentBkt.GetBucket([]byte("user_0"))
+			if bkt == nil {
+				t.Fatal("expected non-nil empty sub-bucket on mem backend")
+			}
+
+			cur := &matchCursor[*testStruct]{txn: txn, cur: bkt.Cursor()}
+			defer cur.teardown()
+
+			if _, err = cur.First(); err != Break {
+				t.Fatalf("matchCursor.First() on empty bucket = %v, want Break", err)
+			}
+
+			if _, err = cur.Last(); err != Break {
+				t.Fatalf("matchCursor.Last() on empty bucket = %v, want Break", err)
 			}
 
 			return nil

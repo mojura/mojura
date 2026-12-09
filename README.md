@@ -10,7 +10,7 @@
 ![Mojura billboard](billboard.webp)
 
 Mojura is a generic Go database library with filterable relationship indexes. It
-stores typed values in a transactional key/value backend, uses Bolt by default,
+stores typed values in a transactional key/value backend, uses Kura by default,
 and integrates Kiroku for history, snapshots, and replication. Relationships are
 application-defined secondary indexes, including many-to-many memberships.
 
@@ -54,10 +54,10 @@ For persistent storage, create the directory first and pass it to
 `mojura.MakeOpts("messages", dir)`, then open the database with
 `mojura.New[*Record](opts, "owners", "tags")`. `MakeOpts` takes name first and
 directory second, and applies defaults including `RetryBatchFail: true`. Close
-every successfully opened database and check the returned error. The default
-backend opens `<dir>/messages.bdb`; Kiroku also creates metadata and working
-history files. A nil `Source` does not configure a retained history backup. See
-[storage configuration](docs/configuration.md#backend-and-files).
+every successfully opened database and check the returned error. The default Kura
+backend opens the `<dir>/messages.bdb` store directory; Kiroku also creates metadata
+and working history files. A nil `Source` does not configure a retained history backup.
+See [storage configuration](docs/configuration.md#backend-and-files).
 
 ## The value and query model
 
@@ -132,13 +132,11 @@ Run the standard checks from the repository root (matching
 gofmt -l .
 go vet ./...
 go test -count=1 ./...
-go test -count=1 -race ./action ./filters
+go test -count=1 -race ./...
 ```
 
-Root package tests currently abort under `-race` due to a `checkptr` failure in
-the pinned `github.com/gdbu/bolt@v1.4.0/freelist.go:204`, so CI runs `-race` on
-`./action` and `./filters`. Some legacy root tests share `./test_data`; do not
-store real data there or run separate test processes concurrently in this checkout.
+Some legacy root tests share `./test_data`; do not store real data there or run
+separate test processes concurrently in this checkout.
 
 Pull requests use [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md).
 Mojura is distributed under the [MIT license](LICENCE).

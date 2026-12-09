@@ -1,6 +1,7 @@
 package mojura
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -547,6 +548,16 @@ func (m *Mojura[T]) getRelationships(val T) (relationships Relationships) {
 	}
 
 	return m.relPlan.extractWithBase(val, relationships)
+}
+
+func (m *Mojura[T]) hasRelationship(relationship []byte) (ok bool) {
+	for _, rel := range m.relationships {
+		if bytes.Equal(rel, relationship) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // New assigns the next generated ID and stores val and its relationship indexes.
