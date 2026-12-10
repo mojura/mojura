@@ -1,4 +1,4 @@
-# Mojura &emsp; [![GoDoc][GoDoc Badge]][GoDoc URL] [![Coverage][Coverage Badge]][Coverage URL] [![CI][CI Badge]][CI URL]
+# Mojura &emsp; [![GoDoc][GoDoc Badge]][GoDoc URL] [![Coverage][Coverage Badge]][Coverage URL] [![CI][CI Badge]][CI URL] [![Go Version][Go Version Badge]][Go Version URL] [![MIT licensed][License Badge]][License URL]
 
 [GoDoc Badge]: https://pkg.go.dev/badge/github.com/mojura/mojura
 [GoDoc URL]: https://pkg.go.dev/github.com/mojura/mojura
@@ -6,6 +6,10 @@
 [Coverage URL]: https://codecov.io/gh/mojura/mojura
 [CI Badge]: https://github.com/mojura/mojura/actions/workflows/ci.yml/badge.svg
 [CI URL]: https://github.com/mojura/mojura/actions/workflows/ci.yml
+[Go Version Badge]: https://img.shields.io/badge/Go-1.27.3+-00ADD8?logo=go&logoColor=white
+[Go Version URL]: go.mod
+[License Badge]: https://img.shields.io/badge/license-MIT-blue.svg
+[License URL]: https://github.com/mojura/mojura/blob/main/LICENCE
 
 ![Mojura billboard](billboard.webp)
 
