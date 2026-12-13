@@ -15,8 +15,9 @@
 
 Mojura is a generic Go database library with filterable relationship indexes. It
 stores typed values in a transactional key/value backend, uses Kura by default,
-and integrates Kiroku for history, snapshots, and replication. Relationships are
-application-defined secondary indexes, including many-to-many memberships.
+and integrates Kiroku logs for history, snapshots, horizontal read scaling, and
+database rebuilds or migrations. Relationships are application-defined secondary
+indexes, including many-to-many memberships.
 
 ## Documentation
 
@@ -126,6 +127,74 @@ intersect, with the first controlling traversal order. Comparisons use lexicogra
 string ordering; entries can repeat when traversing multiple relationship
 memberships. `Put` is an upsert; `Update` requires an existing entry. See
 [the usage guide](docs/usage.md) for complete contracts.
+
+## Kiroku logs: scaling, rebuilding, and migrations
+
+Every write transaction on a primary database records its entry writes and deletes
+to [Kiroku](https://github.com/mojura/kiroku) history logs. When `opts.Source` is
+configured with a `kiroku.Source`—commonly an S3 bucket via a companion package
+such as [sync-s3](https://github.com/mojura/sync-s3), a filesystem archive via
+`kiroku.NewIOSource`, or a custom implementation—Kiroku exports those log chunks
+(and full snapshots created with `db.Snapshot(ctx)`) to shared storage.
+
+### Horizontal read scaling with mirrors
+
+Read-only mirror nodes (`opts.IsMirror = true`) connect to the same shared
+`kiroku.Source` using the same `Name` (and `Namespace`, if set) as the primary,
+with each node using its own local `Dir`:
+
+```go
+// Primary (writer): exports Kiroku logs to the shared source.
+primaryOpts := mojura.MakeOpts("messages", primaryDir)
+primaryOpts.Source = src // e.g., an S3 kiroku.Source or kiroku.NewIOSource(archiveDir)
+primary, err := mojura.New[*Message](primaryOpts)
+
+// Mirror (reader): consumes live updates from the shared source.
+mirrorOpts := mojura.MakeOpts("messages", mirrorDir)
+mirrorOpts.IsMirror = true
+mirrorOpts.Source = src
+mirror, err := mojura.New[*Message](mirrorOpts)
+```
+
+On startup, a mirror runs a continuous Kiroku consumer that downloads the latest
+snapshot (if one exists) and then polls the `Source` for new log chunks as the
+primary exports them (controlled by embedded `kiroku.Options` such as
+`EndOfResultsDelay`, which defaults to `10s`). Each mirror applies incoming logs
+into its own local backend and serves read queries independently—with no direct
+network connection or query load on the primary. Public write operations on a
+mirror (`New`, `Put`, `Update`, `Delete`, `Transaction`, `Batch`, `Snapshot`, and
+`Reindex`) return `ErrMirrorCannotPerformWriteActions`. To scale read throughput
+horizontally, add more mirror nodes pointing at the same `Source`.
+
+### Rebuilding and migrating databases
+
+Because Kiroku logs in `Source` capture the full history of entry writes and
+deletes, they act as the source of truth for reconstructing a database:
+
+- **Automatic fresh-database rebuild**: When Mojura opens a fresh, empty database
+  directory with a non-nil `Source` and existing Kiroku logs, it automatically
+  detects that no history has been processed locally yet. A primary runs a
+  one-shot Kiroku consumer to catch up before starting its producer; a mirror
+  catches up before continuing to tail live updates. If a snapshot exists in
+  `Source`, Mojura imports the latest snapshot first and then replays all
+  subsequent log chunks to match the current state.
+- **Machine recovery and backend migrations**: Provisioning a replacement host or
+  switching storage backends (`opts.Initializer`) only requires starting Mojura
+  against a fresh `Dir` with the same `Name`/`Namespace` and `Source`.
+- **Schema and relationship-index migrations**: During replay, Mojura decodes each
+  entry with the configured `Encoder`, rewrites it into the backend, rebuilds its
+  relationship indexes using the current struct tags or `GetRelationships`
+  implementation, and advances next-ID metadata for numeric IDs. Opening a fresh
+  database against existing logs therefore rebuilds all secondary indexes cleanly
+  for updated relationship definitions (for in-place local reindexing on an
+  existing primary without replaying history, call `Reindex(ctx)`).
+
+Calling `Snapshot(ctx)` periodically on the primary bounds rebuild and new-mirror
+bootstrap time by letting consumers start from a recent snapshot instead of
+replaying every historical chunk. See
+[History, snapshots, and mirrors](docs/configuration.md#history-snapshots-and-mirrors)
+and [Embedded Kiroku options](docs/configuration.md#embedded-kiroku-options) for
+full lifecycle, tuning, and file-layout details.
 
 ## Development
 
