@@ -1941,4 +1941,48 @@ func Test_Mojura_ChunkedSnapshotImport(t *testing.T) {
 
 		verifyState(t, m)
 	})
+
+	t.Run("exact chunk boundary avoids extra empty transaction", func(t *testing.T) {
+		hook := &hookBackend{}
+		opts := MakeOpts("snap-exact", t.TempDir())
+		opts.Initializer = &hookBackendInitializer{inner: kura.New(), hook: hook}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+		m.snapshotChunkMaxBlocks = 5
+		m.snapshotChunkMaxBytes = 1 << 20
+
+		beforeTxns := hook.writeTxns.Load()
+		reader := kiroku.NewReader(bytes.NewReader(snapshotBytes))
+		if err := m.onImport(kiroku.TypeSnapshot, reader); err != nil {
+			t.Fatalf("onImport(TypeSnapshot exact boundary) failed: %v", err)
+		}
+
+		if gotTxns := hook.writeTxns.Load() - beforeTxns; gotTxns != 2 {
+			t.Fatalf("snapshot write transactions = %d, want 2 (10 entries / 5 per chunk)", gotTxns)
+		}
+
+		verifyState(t, m)
+	})
+
+	t.Run("oversized single blocks flush one per transaction", func(t *testing.T) {
+		hook := &hookBackend{}
+		opts := MakeOpts("snap-oversized", t.TempDir())
+		opts.Initializer = &hookBackendInitializer{inner: kura.New(), hook: hook}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+		m.snapshotChunkMaxBlocks = 100
+		m.snapshotChunkMaxBytes = 1 // every block exceeds maxBytes
+
+		beforeTxns := hook.writeTxns.Load()
+		reader := kiroku.NewReader(bytes.NewReader(snapshotBytes))
+		if err := m.onImport(kiroku.TypeSnapshot, reader); err != nil {
+			t.Fatalf("onImport(TypeSnapshot oversized) failed: %v", err)
+		}
+
+		if gotTxns := hook.writeTxns.Load() - beforeTxns; gotTxns != 10 {
+			t.Fatalf("snapshot write transactions = %d, want 10 (one per oversized block)", gotTxns)
+		}
+
+		verifyState(t, m)
+	})
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/gdbu/stopwatch"
 
 	"github.com/mojura/backend"
+	"github.com/mojura/enkodo"
 	"github.com/mojura/kiroku"
 	"github.com/mojura/mojura/action"
 )
@@ -437,74 +438,108 @@ func (m *Mojura[T]) snapshotChunkLimits() (maxBlocks, maxBytes int) {
 
 func (m *Mojura[T]) importSnapshot(r *kiroku.Reader) (err error) {
 	var (
-		sw         stopwatch.Stopwatch
-		chunk      []kiroku.Block
-		chunkBytes int
-		count      int
-		purged     bool
+		sw     stopwatch.Stopwatch
+		count  int
+		purged bool
+		done   bool
 	)
 
+	rs := r.ReadSeeker()
+	if _, err = rs.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("Mojura.importSnapshot(): error seeking to start: %w", err)
+	}
+
 	maxBlocks, maxBytes := m.snapshotChunkLimits()
+	rdr := enkodo.NewReader(rs)
 	sw.Start()
 
-	flush := func() (err error) {
-		if err = m.importSnapshotChunk(chunk, !purged); err != nil {
+	decodeNext := func() (b kiroku.Block, ok bool, err error) {
+		if err = rdr.Decode(&b); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil, false, nil
+			}
+
+			return nil, false, fmt.Errorf("Mojura.importSnapshot(): error decoding block: %w", err)
+		}
+
+		return b, true, nil
+	}
+
+	for !done {
+		var (
+			first kiroku.Block
+			ok    bool
+		)
+
+		if first, ok, err = decodeNext(); err != nil {
+			return err
+		}
+
+		if !ok {
+			done = true
+			if purged {
+				break
+			}
+		}
+
+		if err = m.importTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
+			if !purged {
+				// Snapshot import resets entries, indexes, and metadata.
+				if err = m.purge(txn.txn); err != nil {
+					return err
+				}
+
+				txn.meta = metadata{}
+				txn.metaUpdated = true
+			}
+
+			if !ok {
+				return nil
+			}
+
+			if err = txn.processBlock(first); err != nil {
+				return err
+			}
+
+			count++
+			chunkBlocks := 1
+			chunkBytes := len(first)
+			first = nil
+
+			for chunkBlocks < maxBlocks && chunkBytes < maxBytes {
+				var (
+					b    kiroku.Block
+					more bool
+				)
+
+				if b, more, err = decodeNext(); err != nil {
+					return err
+				}
+
+				if !more {
+					done = true
+					return nil
+				}
+
+				if err = txn.processBlock(b); err != nil {
+					return err
+				}
+
+				count++
+				chunkBlocks++
+				chunkBytes += len(b)
+			}
+
+			return nil
+		}); err != nil {
 			return err
 		}
 
 		purged = true
-		clear(chunk)
-		chunk = chunk[:0]
-		chunkBytes = 0
-		return nil
-	}
-
-	if err = r.ForEach(0, func(b kiroku.Block) (err error) {
-		copied := bytes.Clone(b)
-		if len(chunk) > 0 && (len(chunk) >= maxBlocks || chunkBytes+len(copied) > maxBytes) {
-			if err = flush(); err != nil {
-				return err
-			}
-		}
-
-		chunk = append(chunk, copied)
-		chunkBytes += len(copied)
-		count++
-		return nil
-	}); err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("Mojura.importSnapshot(): error during r.ForEach: %w", err)
-	}
-
-	if !purged || len(chunk) > 0 {
-		if err = flush(); err != nil {
-			return fmt.Errorf("Mojura.importSnapshot(): error committing final chunk: %w", err)
-		}
 	}
 
 	m.out.Info("Successfully processed %d blocks in %v", count, sw.Stop())
 	return nil
-}
-
-func (m *Mojura[T]) importSnapshotChunk(blocks []kiroku.Block, shouldPurge bool) (err error) {
-	return m.importTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
-		if shouldPurge {
-			// Snapshot import resets entries, indexes, and metadata.
-			if err = m.purge(txn.txn); err != nil {
-				return err
-			}
-
-			txn.meta = metadata{}
-			txn.metaUpdated = true
-		}
-
-		for _, b := range blocks {
-			if err = txn.processBlock(b); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	})
 }
 
 func (m *Mojura[T]) importReader(txn *Transaction[T], t kiroku.Type, r *kiroku.Reader) (err error) {
