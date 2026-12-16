@@ -128,7 +128,7 @@ func (c *comparisonCursor[T]) setNextCursor() (err error) {
 		return Break
 	}
 
-	c.currentRelationshipID = bktKey
+	c.currentRelationshipID = bytes.Clone(bktKey)
 	c.cur = bkt.Cursor()
 	return nil
 }
@@ -214,7 +214,7 @@ func (c *comparisonCursor[T]) setPrevCursor() (err error) {
 		return Break
 	}
 
-	c.currentRelationshipID = bktKey
+	c.currentRelationshipID = bytes.Clone(bktKey)
 	c.cur = bkt.Cursor()
 	return nil
 }
@@ -380,7 +380,7 @@ func (c *comparisonCursor[T]) setCursor(relationshipID []byte) (err error) {
 	}
 
 	c.cur = bkt.Cursor()
-	c.currentRelationshipID = bktKey
+	c.currentRelationshipID = bytes.Clone(bktKey)
 	return nil
 }
 
