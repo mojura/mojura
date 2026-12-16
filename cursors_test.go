@@ -2083,6 +2083,8 @@ func Test_Match_Nop_Multi_FilteringOpts(t *testing.T) {
 			}
 
 			fc.teardown()
+
+			fc.teardown()
 			return nil
 		})
 		if err != nil {
