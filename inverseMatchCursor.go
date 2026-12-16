@@ -119,7 +119,7 @@ func (c *inverseMatchCursor[T]) setNextCursor() (err error) {
 		return Break
 	}
 
-	c.currentRelationshipID = bktKey
+	c.currentRelationshipID = bytes.Clone(bktKey)
 	c.cur = bkt.Cursor()
 	return nil
 }
@@ -181,7 +181,7 @@ func (c *inverseMatchCursor[T]) setPrevCursor() (err error) {
 		return Break
 	}
 
-	c.currentRelationshipID = bktKey
+	c.currentRelationshipID = bytes.Clone(bktKey)
 	c.cur = bkt.Cursor()
 	return nil
 }
@@ -300,7 +300,7 @@ func (c *inverseMatchCursor[T]) setCursor(relationshipID []byte) (err error) {
 	}
 
 	c.cur = bkt.Cursor()
-	c.currentRelationshipID = bktKey
+	c.currentRelationshipID = bytes.Clone(bktKey)
 	return nil
 }
 
