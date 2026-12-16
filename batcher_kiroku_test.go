@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1446,7 +1447,7 @@ func Test_Mojura_ProcessBlock_EdgeCases(t *testing.T) {
 }
 
 func Test_Mojura_OnImport_And_ImportReader_Errors(t *testing.T) {
-	t.Run("importReader snapshot purge error and corrupt block error", func(t *testing.T) {
+	t.Run("importReader corrupt block error and closed error", func(t *testing.T) {
 		var (
 			dbDir  = t.TempDir()
 			called bool
@@ -1479,15 +1480,6 @@ func Test_Mojura_OnImport_And_ImportReader_Errors(t *testing.T) {
 
 		if called {
 			t.Fatal("OnImport callback should not be invoked when importReader fails")
-		}
-
-		// Snapshot purge failure inside importReader.
-		badPurgeTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
-			buckets:      map[string]backend.Bucket{},
-			deleteErrors: map[string]error{"entries": errors.New("purge fail")},
-		}, nil)
-		if err = m.importReader(&badPurgeTxn, kiroku.TypeSnapshot, reader); err == nil || !strings.Contains(err.Error(), "purge fail") {
-			t.Fatalf("importReader(TypeSnapshot purge error) = %v, want purge fail", err)
 		}
 
 		// onImport when dbClosed is true returns ErrIsClosed.
@@ -1985,4 +1977,101 @@ func Test_Mojura_ChunkedSnapshotImport(t *testing.T) {
 
 		verifyState(t, m)
 	})
+
+	t.Run("error paths", func(t *testing.T) {
+		opts := MakeOpts("snap-errors", t.TempDir())
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+		// 1. Seek error.
+		seekErr := errors.New("seek boom")
+		badSeeker := kiroku.NewReader(&errReadSeeker{seekErr: seekErr})
+		if err := m.onImport(kiroku.TypeSnapshot, badSeeker); !errors.Is(err, seekErr) {
+			t.Fatalf("onImport(seek err) = %v, want %v", err, seekErr)
+		}
+
+		// 2. Decode error on first block (truncated enkodo length-prefixed payload).
+		truncated := []byte{0xff, 0xff, 0xff}
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(truncated))); err == nil || !strings.Contains(err.Error(), "error decoding block") {
+			t.Fatalf("onImport(truncated first block) = %v, want decode error", err)
+		}
+
+		// 3. Process error on first block (corrupt entry JSON).
+		var badFirstBuf bytes.Buffer
+		badAction := encodeTestAction(t, action.Action{
+			Type:  action.TypeWrite,
+			Key:   []byte("k1"),
+			Value: []byte("{bad-json"),
+		})
+		if err := enkodo.NewWriter(&badFirstBuf).Encode(badAction); err != nil {
+			t.Fatalf("Encode(badAction) failed: %v", err)
+		}
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(badFirstBuf.Bytes()))); err == nil {
+			t.Fatal("onImport(corrupt first block) = nil, want error")
+		}
+
+		// 4. Decode error on second block inside the chunk loop.
+		goodAction := encodeTestAction(t, action.Action{
+			Type:  action.TypeWrite,
+			Key:   []byte("00000001"),
+			Value: []byte(`{"id":"00000001","userID":"u1","contactID":"c1","groupID":"g1","value":"ok"}`),
+		})
+		var goodThenTruncBuf bytes.Buffer
+		if err := enkodo.NewWriter(&goodThenTruncBuf).Encode(goodAction); err != nil {
+			t.Fatalf("Encode(goodAction) failed: %v", err)
+		}
+		goodThenTruncBuf.Write(truncated)
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(goodThenTruncBuf.Bytes()))); err == nil || !strings.Contains(err.Error(), "error decoding block") {
+			t.Fatalf("onImport(truncated second block) = %v, want decode error", err)
+		}
+
+		// 5. Process error on second block inside the chunk loop.
+		var goodThenBadBuf bytes.Buffer
+		ew := enkodo.NewWriter(&goodThenBadBuf)
+		if err := ew.Encode(goodAction); err != nil {
+			t.Fatalf("Encode(goodAction) failed: %v", err)
+		}
+		if err := ew.Encode(badAction); err != nil {
+			t.Fatalf("Encode(badAction) failed: %v", err)
+		}
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(goodThenBadBuf.Bytes()))); err == nil {
+			t.Fatal("onImport(corrupt second block) = nil, want error")
+		}
+
+		// 6. Purge error inside importSnapshot.
+		purgeErr := errors.New("snapshot purge boom")
+		origDB := m.db
+		m.db = &mockBackend{
+			txn: &mockBackendTxn{
+				buckets: map[string]backend.Bucket{
+					"meta": &mockBackendBucket{},
+				},
+				deleteErrors: map[string]error{"entries": purgeErr},
+			},
+		}
+		err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(nil)))
+		m.db = origDB
+		if !errors.Is(err, purgeErr) {
+			t.Fatalf("onImport(purge err) = %v, want %v", err, purgeErr)
+		}
+	})
+}
+
+type errReadSeeker struct {
+	seekErr error
+}
+
+func (e *errReadSeeker) Read([]byte) (int, error) {
+	return 0, io.EOF
+}
+
+func (e *errReadSeeker) ReadAt([]byte, int64) (int, error) {
+	return 0, io.EOF
+}
+
+func (e *errReadSeeker) Seek(int64, int) (int64, error) {
+	return 0, e.seekErr
+}
+
+func (e *errReadSeeker) Close() error {
+	return nil
 }

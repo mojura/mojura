@@ -406,7 +406,7 @@ func (m *Mojura[T]) onImport(t kiroku.Type, r *kiroku.Reader) (err error) {
 		err = m.importSnapshot(r)
 	default:
 		err = m.importTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
-			return m.importReader(txn, t, r)
+			return m.importReader(txn, r)
 		})
 	}
 	if err != nil {
@@ -542,20 +542,13 @@ func (m *Mojura[T]) importSnapshot(r *kiroku.Reader) (err error) {
 	return nil
 }
 
-func (m *Mojura[T]) importReader(txn *Transaction[T], t kiroku.Type, r *kiroku.Reader) (err error) {
-	var sw stopwatch.Stopwatch
+func (m *Mojura[T]) importReader(txn *Transaction[T], r *kiroku.Reader) (err error) {
+	var (
+		sw    stopwatch.Stopwatch
+		count int
+	)
+
 	sw.Start()
-	if t == kiroku.TypeSnapshot {
-		// Snapshot import resets entries, indexes, and metadata.
-		if err = m.purge(txn.txn); err != nil {
-			return err
-		}
-
-		txn.meta = metadata{}
-		txn.metaUpdated = true
-	}
-
-	var count int
 	// Iterate through all entries from a given point within Reader
 	if err = r.ForEach(0, func(b kiroku.Block) (err error) {
 		count++
