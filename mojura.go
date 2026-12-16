@@ -63,6 +63,11 @@ var (
 	metaBktKey          = []byte("meta")
 )
 
+const (
+	defaultSnapshotChunkMaxBlocks = 4096
+	defaultSnapshotChunkMaxBytes  = 16 << 20
+)
+
 // New opens a database for T with relationship index buckets discovered from
 // `mojura:"rel:<bucket>"` struct tags, passed explicitly in relationships, or
 // combined in hybrid mode.
@@ -138,6 +143,8 @@ func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error)
 type Mojura[T Value] struct {
 	// Closed state mutex
 	mux sync.RWMutex
+	// Write serialization mutex keeps backend commits and Kiroku flushes in lockstep
+	writeMux sync.Mutex
 
 	db  backend.Backend
 	out Logger
@@ -153,6 +160,9 @@ type Mojura[T Value] struct {
 
 	relationships [][]byte
 	relPlan       *relationshipPlan
+
+	snapshotChunkMaxBlocks int
+	snapshotChunkMaxBytes  int
 
 	// Closed state
 	closed   bool
@@ -392,9 +402,15 @@ func (m *Mojura[T]) newValueFromBytes(bs []byte) (val T, err error) {
 }
 
 func (m *Mojura[T]) onImport(t kiroku.Type, r *kiroku.Reader) (err error) {
-	if err = m.importTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
-		return m.importReader(txn, t, r)
-	}); err != nil {
+	switch t {
+	case kiroku.TypeSnapshot:
+		err = m.importSnapshot(r)
+	default:
+		err = m.importTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
+			return m.importReader(txn, t, r)
+		})
+	}
+	if err != nil {
 		return err
 	}
 
@@ -405,6 +421,92 @@ func (m *Mojura[T]) onImport(t kiroku.Type, r *kiroku.Reader) (err error) {
 	ar := action.MakeReader(r)
 	m.opts.OnImport(t, &ar)
 	return nil
+}
+
+func (m *Mojura[T]) snapshotChunkLimits() (maxBlocks, maxBytes int) {
+	maxBlocks = m.snapshotChunkMaxBlocks
+	if maxBlocks <= 0 {
+		maxBlocks = defaultSnapshotChunkMaxBlocks
+	}
+
+	maxBytes = m.snapshotChunkMaxBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultSnapshotChunkMaxBytes
+	}
+
+	return maxBlocks, maxBytes
+}
+
+func (m *Mojura[T]) importSnapshot(r *kiroku.Reader) (err error) {
+	var (
+		sw         stopwatch.Stopwatch
+		chunk      []kiroku.Block
+		chunkBytes int
+		count      int
+		purged     bool
+	)
+
+	maxBlocks, maxBytes := m.snapshotChunkLimits()
+	sw.Start()
+
+	flush := func() (err error) {
+		if err = m.importSnapshotChunk(chunk, !purged); err != nil {
+			return err
+		}
+
+		purged = true
+		clear(chunk)
+		chunk = chunk[:0]
+		chunkBytes = 0
+		return nil
+	}
+
+	if err = r.ForEach(0, func(b kiroku.Block) (err error) {
+		copied := bytes.Clone(b)
+		if len(chunk) > 0 && (len(chunk) >= maxBlocks || chunkBytes+len(copied) > maxBytes) {
+			if err = flush(); err != nil {
+				return err
+			}
+		}
+
+		chunk = append(chunk, copied)
+		chunkBytes += len(copied)
+		count++
+		return nil
+	}); err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("Mojura.importSnapshot(): error during r.ForEach: %w", err)
+	}
+
+	if !purged || len(chunk) > 0 {
+		if err = flush(); err != nil {
+			return fmt.Errorf("Mojura.importSnapshot(): error committing final chunk: %w", err)
+		}
+	}
+
+	m.out.Info("Successfully processed %d blocks in %v", count, sw.Stop())
+	return nil
+}
+
+func (m *Mojura[T]) importSnapshotChunk(blocks []kiroku.Block, shouldPurge bool) (err error) {
+	return m.importTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
+		if shouldPurge {
+			// Snapshot import resets entries, indexes, and metadata.
+			if err = m.purge(txn.txn); err != nil {
+				return err
+			}
+
+			txn.meta = metadata{}
+			txn.metaUpdated = true
+		}
+
+		for _, b := range blocks {
+			if err = txn.processBlock(b); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
 }
 
 func (m *Mojura[T]) importReader(txn *Transaction[T], t kiroku.Type, r *kiroku.Reader) (err error) {
@@ -433,15 +535,25 @@ func (m *Mojura[T]) importReader(txn *Transaction[T], t kiroku.Type, r *kiroku.R
 	return nil
 }
 
-func (m *Mojura[T]) transaction(fn func(backend.Transaction, *kiroku.Transaction) (Transaction[T], error)) (err error) {
-	return m.db.Transaction(func(txn backend.Transaction) (err error) {
+func (m *Mojura[T]) transaction(fn func(backend.Transaction, action.BlockWriter) (Transaction[T], error)) (err error) {
+	m.writeMux.Lock()
+	defer m.writeMux.Unlock()
+
+	var buf blockBuffer
+	if err = m.db.Transaction(func(txn backend.Transaction) (err error) {
 		var t Transaction[T]
 		defer t.teardown()
-		return m.p.Transaction(func(ktxn *kiroku.Transaction) (err error) {
-			t, err = fn(txn, ktxn)
-			return err
-		})
-	})
+		t, err = fn(txn, &buf)
+		return err
+	}); err != nil {
+		return err
+	}
+
+	if buf.len() == 0 {
+		return nil
+	}
+
+	return m.p.Transaction(buf.flush)
 }
 
 func (m *Mojura[T]) runTransaction(ctx context.Context, txn backend.Transaction, bw action.BlockWriter, fn TransactionFn[T]) (t Transaction[T], err error) {
@@ -733,8 +845,8 @@ func (m *Mojura[T]) Transaction(ctx context.Context, fn func(*Transaction[T]) er
 		return ErrMirrorCannotPerformWriteActions
 	}
 
-	return m.transaction(func(txn backend.Transaction, ktxn *kiroku.Transaction) (Transaction[T], error) {
-		return m.runTransaction(ctx, txn, ktxn, fn)
+	return m.transaction(func(txn backend.Transaction, bw action.BlockWriter) (Transaction[T], error) {
+		return m.runTransaction(ctx, txn, bw, fn)
 	})
 }
 

@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/mojura-backends/kura"
 	"github.com/mojura/backend"
 	"github.com/mojura/enkodo"
 	"github.com/mojura/kiroku"
@@ -1495,5 +1498,466 @@ func Test_Mojura_OnImport_And_ImportReader_Errors(t *testing.T) {
 		if err = m.onImport(kiroku.TypeChunk, reader); !errors.Is(err, ErrIsClosed) {
 			t.Fatalf("onImport(closed) = %v, want ErrIsClosed", err)
 		}
+	})
+}
+
+type hookBackendInitializer struct {
+	inner backend.Initializer
+	hook  *hookBackend
+}
+
+func (i *hookBackendInitializer) New(fp string) (b backend.Backend, err error) {
+	var inner backend.Backend
+	if inner, err = i.inner.New(fp); err != nil {
+		return nil, err
+	}
+
+	i.hook.inner = inner
+	return i.hook, nil
+}
+
+type hookBackend struct {
+	inner backend.Backend
+
+	mux            sync.Mutex
+	writeTxns      atomic.Int64
+	failNextCommit error
+	failOnWriteTxn int64
+	failOnErr      error
+}
+
+func (b *hookBackend) Transaction(fn func(backend.Transaction) error) (err error) {
+	n := b.writeTxns.Add(1)
+
+	b.mux.Lock()
+	commitErr := b.failNextCommit
+	b.failNextCommit = nil
+	if commitErr == nil && b.failOnWriteTxn > 0 && n == b.failOnWriteTxn {
+		commitErr = b.failOnErr
+	}
+	b.mux.Unlock()
+
+	return b.inner.Transaction(func(txn backend.Transaction) (err error) {
+		if err = fn(txn); err != nil {
+			return err
+		}
+
+		return commitErr
+	})
+}
+
+func (b *hookBackend) ReadTransaction(fn func(backend.Transaction) error) (err error) {
+	return b.inner.ReadTransaction(fn)
+}
+
+func (b *hookBackend) Close() (err error) {
+	return b.inner.Close()
+}
+
+func (b *hookBackend) setFailNextCommit(err error) {
+	b.mux.Lock()
+	b.failNextCommit = err
+	b.mux.Unlock()
+}
+
+func (b *hookBackend) setFailOnWriteTxn(n int64, err error) {
+	b.mux.Lock()
+	b.failOnWriteTxn = n
+	b.failOnErr = err
+	b.mux.Unlock()
+}
+
+func Test_blockBuffer_DefensiveCopy(t *testing.T) {
+	var buf blockBuffer
+
+	src := []byte("first-block")
+	if err := buf.Write(src); err != nil {
+		t.Fatalf("Write() failed: %v", err)
+	}
+
+	// Mutate caller's slice to verify defensive copying.
+	src[0] = 'X'
+	if buf.len() != 1 {
+		t.Fatalf("len() = %d, want 1", buf.len())
+	}
+
+	if got := string(buf.blocks[0]); got != "first-block" {
+		t.Fatalf("buffered block = %q, want %q", got, "first-block")
+	}
+}
+
+func Test_Mojura_FailedBackendCommitDoesNotLeakToKiroku(t *testing.T) {
+	var (
+		srcDir = t.TempDir()
+		src    kiroku.Source
+		err    error
+	)
+
+	if src, err = kiroku.NewIOSource(srcDir); err != nil {
+		t.Fatalf("NewIOSource() failed: %v", err)
+	}
+
+	hook := &hookBackend{}
+	opts := MakeOpts("commit-order", t.TempDir())
+	opts.Source = src
+	opts.Initializer = &hookBackendInitializer{
+		inner: kura.New(),
+		hook:  hook,
+	}
+
+	var m *Mojura[*testStruct]
+	if m, err = New[*testStruct](opts, "users", "contacts", "groups", "tags"); err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	ok1 := makeTestStruct("u1", "c1", "g1", "ok-1-val")
+	if _, err = m.Put("ok-1", &ok1); err != nil {
+		t.Fatalf("Put(ok-1) failed: %v", err)
+	}
+
+	commitErr := errors.New("simulated fsync failure")
+	hook.setFailNextCommit(commitErr)
+
+	bad1 := makeTestStruct("u2", "c2", "g2", "bad-1-val")
+	if _, err = m.Put("bad-1", &bad1); !errors.Is(err, commitErr) {
+		t.Fatalf("Put(bad-1) error = %v, want %v", err, commitErr)
+	}
+
+	var exists bool
+	if exists, err = m.Exists("bad-1"); err != nil || exists {
+		t.Fatalf("Exists(bad-1) = (%v, %v), want (false, nil)", exists, err)
+	}
+
+	// No-op write transaction should succeed without error.
+	if err = m.Transaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+		_, err = txn.Exists("ok-1")
+		return err
+	}); err != nil {
+		t.Fatalf("no-op Transaction() failed: %v", err)
+	}
+
+	ok2 := makeTestStruct("u3", "c3", "g3", "ok-2-val")
+	if _, err = m.Put("ok-2", &ok2); err != nil {
+		t.Fatalf("Put(ok-2) failed: %v", err)
+	}
+
+	// Concurrent writes to the same key must preserve identical order in backend and Kiroku.
+	const writers = 12
+	var wg sync.WaitGroup
+	wg.Add(writers)
+	for i := 0; i < writers; i++ {
+		idx := i
+		go func() {
+			defer wg.Done()
+			entry := makeTestStruct("u-hot", "c-hot", "g-hot", fmt.Sprintf("hot-%d", idx))
+			if _, putErr := m.Put("hot-key", &entry); putErr != nil {
+				t.Errorf("concurrent Put(hot-key, %d) failed: %v", idx, putErr)
+			}
+		}()
+	}
+
+	wg.Wait()
+
+	var localHot *testStruct
+	if localHot, err = m.Get("hot-key"); err != nil {
+		t.Fatalf("Get(hot-key) failed: %v", err)
+	}
+
+	if err = m.Close(); err != nil {
+		t.Fatalf("Close() failed: %v", err)
+	}
+
+	// Replay Kiroku source into a fresh Mojura instance.
+	replayOpts := MakeOpts("commit-order", t.TempDir())
+	replayOpts.Source = src
+	replay := newTestDB(t, replayOpts, "users", "contacts", "groups", "tags")
+
+	if exists, err = replay.Exists("bad-1"); err != nil || exists {
+		t.Fatalf("replay.Exists(bad-1) = (%v, %v), want (false, nil)", exists, err)
+	}
+
+	var got *testStruct
+	if got, err = replay.Get("ok-1"); err != nil || got.Value != "ok-1-val" {
+		t.Fatalf("replay.Get(ok-1) = (%+v, %v), want value %q", got, err, "ok-1-val")
+	}
+
+	if got, err = replay.Get("ok-2"); err != nil || got.Value != "ok-2-val" {
+		t.Fatalf("replay.Get(ok-2) = (%+v, %v), want value %q", got, err, "ok-2-val")
+	}
+
+	if got, err = replay.Get("hot-key"); err != nil || got.Value != localHot.Value {
+		t.Fatalf("replay.Get(hot-key) = (%+v, %v), want value %q (backend commit order)", got, err, localHot.Value)
+	}
+}
+
+type testSnapshotEntry struct {
+	id  string
+	val *testStruct
+}
+
+func buildSnapshotBytes(t *testing.T, entries []testSnapshotEntry) (out []byte) {
+	t.Helper()
+
+	var (
+		enc = &JSONEncoder{}
+		buf bytes.Buffer
+	)
+
+	for _, e := range entries {
+		var (
+			valBytes []byte
+			err      error
+		)
+
+		e.val.SetID(e.id)
+		if valBytes, err = enc.Marshal(e.val); err != nil {
+			t.Fatalf("Marshal(%q) failed: %v", e.id, err)
+		}
+
+		block := encodeTestAction(t, action.Action{
+			Type:  action.TypeWrite,
+			Key:   []byte(e.id),
+			Value: valBytes,
+		})
+		if err = enkodo.NewWriter(&buf).Encode(block); err != nil {
+			t.Fatalf("Encode(block %q) failed: %v", e.id, err)
+		}
+	}
+
+	return buf.Bytes()
+}
+
+func Test_Mojura_ChunkedSnapshotImport(t *testing.T) {
+	entries := []testSnapshotEntry{
+		{id: "00000000", val: newTestStruct("u-even", "c0", "g-a", "val-0")},
+		{id: "00000001", val: newTestStruct("u-odd", "c1", "g-a", "val-1")},
+		{id: "00000002", val: newTestStruct("u-even", "c2", "g-a", "val-2")},
+		{id: "00000003", val: newTestStruct("u-odd", "c3", "g-b", "val-3")},
+		{id: "00000004", val: newTestStruct("u-even", "c4", "g-b", "val-4")},
+		{id: "00000005", val: newTestStruct("u-odd", "c5", "g-b", "val-5")},
+		{id: "00000006", val: newTestStruct("u-even", "c6", "g-c", "val-6")},
+		{id: "00000007", val: newTestStruct("u-odd", "c7", "g-c", "val-7")},
+		{id: "custom-a", val: newTestStruct("u-custom", "c8", "g-c", "val-custom")},
+		{id: "00000015", val: newTestStruct("u-high", "c9", "g-c", "val-15")},
+	}
+
+	snapshotBytes := buildSnapshotBytes(t, entries)
+
+	verifyState := func(t *testing.T, m *Mojura[*testStruct]) {
+		t.Helper()
+
+		for _, e := range entries {
+			got, err := m.Get(e.id)
+			if err != nil {
+				t.Fatalf("Get(%q) failed: %v", e.id, err)
+			}
+
+			if got.Value != e.val.Value || got.UserID != e.val.UserID {
+				t.Fatalf("Get(%q) = (%q, %q), want (%q, %q)", e.id, got.Value, got.UserID, e.val.Value, e.val.UserID)
+			}
+		}
+
+		even, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("users", "u-even")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(u-even) failed: %v", err)
+		}
+
+		if len(even) != 4 {
+			t.Fatalf("GetFilteredIDs(u-even) = %v (len %d), want len 4", even, len(even))
+		}
+
+		groupC, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("groups", "g-c")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(g-c) failed: %v", err)
+		}
+
+		if len(groupC) != 4 {
+			t.Fatalf("GetFilteredIDs(g-c) = %v (len %d), want len 4", groupC, len(groupC))
+		}
+
+		// Verify numeric NextID / CurrentIndex metadata was maintained across chunks.
+		var created *testStruct
+		if created, err = m.New(newTestStruct("u-new", "c-new", "g-new", "after-snapshot")); err != nil {
+			t.Fatalf("New() after snapshot failed: %v", err)
+		}
+
+		if created.ID != "00000016" {
+			t.Fatalf("New().ID = %q, want %q", created.ID, "00000016")
+		}
+	}
+
+	t.Run("chunks by max blocks", func(t *testing.T) {
+		var (
+			hook        = &hookBackend{}
+			importCalls int
+			importType  kiroku.Type
+		)
+
+		opts := MakeOpts("snap-blocks", t.TempDir())
+		opts.Initializer = &hookBackendInitializer{inner: kura.New(), hook: hook}
+		opts.OnImport = func(kt kiroku.Type, _ *action.Reader) {
+			importCalls++
+			importType = kt
+		}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+		m.snapshotChunkMaxBlocks = 3
+		m.snapshotChunkMaxBytes = 1 << 20
+
+		// Seed stale entry to verify snapshot purge removes it.
+		if _, err := m.Put("stale", newTestStruct("u-stale", "c", "g", "stale")); err != nil {
+			t.Fatalf("Put(stale) failed: %v", err)
+		}
+
+		beforeTxns := hook.writeTxns.Load()
+		reader := kiroku.NewReader(bytes.NewReader(snapshotBytes))
+		if err := m.onImport(kiroku.TypeSnapshot, reader); err != nil {
+			t.Fatalf("onImport(TypeSnapshot) failed: %v", err)
+		}
+
+		gotTxns := hook.writeTxns.Load() - beforeTxns
+		if gotTxns != 4 {
+			t.Fatalf("snapshot write transactions = %d, want 4 (10 entries / 3 per chunk)", gotTxns)
+		}
+
+		if importCalls != 1 || importType != kiroku.TypeSnapshot {
+			t.Fatalf("OnImport called %d times with type %v, want 1 time with TypeSnapshot", importCalls, importType)
+		}
+
+		if exists, err := m.Exists("stale"); err != nil || exists {
+			t.Fatalf("Exists(stale) = (%v, %v), want (false, nil)", exists, err)
+		}
+
+		verifyState(t, m)
+	})
+
+	t.Run("chunks by max bytes", func(t *testing.T) {
+		var (
+			hook        = &hookBackend{}
+			importCalls int
+		)
+
+		opts := MakeOpts("snap-bytes", t.TempDir())
+		opts.Initializer = &hookBackendInitializer{inner: kura.New(), hook: hook}
+		opts.OnImport = func(kiroku.Type, *action.Reader) {
+			importCalls++
+		}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+		m.snapshotChunkMaxBlocks = 1000
+		m.snapshotChunkMaxBytes = 256
+
+		beforeTxns := hook.writeTxns.Load()
+		reader := kiroku.NewReader(bytes.NewReader(snapshotBytes))
+		if err := m.onImport(kiroku.TypeSnapshot, reader); err != nil {
+			t.Fatalf("onImport(TypeSnapshot) failed: %v", err)
+		}
+
+		gotTxns := hook.writeTxns.Load() - beforeTxns
+		if gotTxns < 3 {
+			t.Fatalf("snapshot write transactions = %d, want >= 3 with 256-byte chunk limit", gotTxns)
+		}
+
+		if importCalls != 1 {
+			t.Fatalf("OnImport called %d times, want 1", importCalls)
+		}
+
+		verifyState(t, m)
+	})
+
+	t.Run("empty snapshot purges existing data and resets metadata", func(t *testing.T) {
+		var (
+			hook        = &hookBackend{}
+			importCalls int
+		)
+
+		opts := MakeOpts("snap-empty", t.TempDir())
+		opts.Initializer = &hookBackendInitializer{inner: kura.New(), hook: hook}
+		opts.OnImport = func(kiroku.Type, *action.Reader) {
+			importCalls++
+		}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+		if _, err := m.New(newTestStruct("u1", "c1", "g1", "before")); err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+
+		beforeTxns := hook.writeTxns.Load()
+		reader := kiroku.NewReader(bytes.NewReader(nil))
+		if err := m.onImport(kiroku.TypeSnapshot, reader); err != nil {
+			t.Fatalf("onImport(empty TypeSnapshot) failed: %v", err)
+		}
+
+		if gotTxns := hook.writeTxns.Load() - beforeTxns; gotTxns != 1 {
+			t.Fatalf("empty snapshot write transactions = %d, want 1", gotTxns)
+		}
+
+		if importCalls != 1 {
+			t.Fatalf("OnImport called %d times, want 1", importCalls)
+		}
+
+		if exists, err := m.Exists("00000000"); err != nil || exists {
+			t.Fatalf("Exists(00000000) = (%v, %v), want (false, nil)", exists, err)
+		}
+
+		created, err := m.New(newTestStruct("u2", "c2", "g2", "after"))
+		if err != nil {
+			t.Fatalf("New() after empty snapshot failed: %v", err)
+		}
+
+		if created.ID != "00000000" {
+			t.Fatalf("New().ID after empty snapshot = %q, want %q", created.ID, "00000000")
+		}
+	})
+
+	t.Run("mid-snapshot chunk error retries cleanly", func(t *testing.T) {
+		var (
+			hook        = &hookBackend{}
+			importCalls int
+			chunkErr    = errors.New("chunk 2 commit failure")
+		)
+
+		opts := MakeOpts("snap-retry", t.TempDir())
+		opts.Initializer = &hookBackendInitializer{inner: kura.New(), hook: hook}
+		opts.OnImport = func(kiroku.Type, *action.Reader) {
+			importCalls++
+		}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+		m.snapshotChunkMaxBlocks = 3
+		m.snapshotChunkMaxBytes = 1 << 20
+
+		if _, err := m.Put("stale-before-fail", newTestStruct("u-stale", "c", "g", "stale")); err != nil {
+			t.Fatalf("Put(stale-before-fail) failed: %v", err)
+		}
+
+		// Fail on the 2nd write transaction of the snapshot import (chunk 2).
+		failAt := hook.writeTxns.Load() + 2
+		hook.setFailOnWriteTxn(failAt, chunkErr)
+
+		reader := kiroku.NewReader(bytes.NewReader(snapshotBytes))
+		if err := m.onImport(kiroku.TypeSnapshot, reader); !errors.Is(err, chunkErr) {
+			t.Fatalf("onImport(TypeSnapshot chunk 2 fail) error = %v, want %v", err, chunkErr)
+		}
+
+		if importCalls != 0 {
+			t.Fatalf("OnImport called %d times on failed snapshot, want 0", importCalls)
+		}
+
+		// Clear failure injection and retry the full snapshot import.
+		hook.setFailOnWriteTxn(0, nil)
+		if err := m.onImport(kiroku.TypeSnapshot, reader); err != nil {
+			t.Fatalf("onImport(TypeSnapshot retry) failed: %v", err)
+		}
+
+		if importCalls != 1 {
+			t.Fatalf("OnImport called %d times after retry, want 1", importCalls)
+		}
+
+		if exists, err := m.Exists("stale-before-fail"); err != nil || exists {
+			t.Fatalf("Exists(stale-before-fail) = (%v, %v), want (false, nil)", exists, err)
+		}
+
+		verifyState(t, m)
 	})
 }
