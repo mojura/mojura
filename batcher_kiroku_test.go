@@ -1567,25 +1567,6 @@ func (b *hookBackend) setFailOnWriteTxn(n int64, err error) {
 	b.mux.Unlock()
 }
 
-func Test_blockBuffer_DefensiveCopy(t *testing.T) {
-	var buf blockBuffer
-
-	src := []byte("first-block")
-	if err := buf.Write(src); err != nil {
-		t.Fatalf("Write() failed: %v", err)
-	}
-
-	// Mutate caller's slice to verify defensive copying.
-	src[0] = 'X'
-	if buf.len() != 1 {
-		t.Fatalf("len() = %d, want 1", buf.len())
-	}
-
-	if got := string(buf.blocks[0]); got != "first-block" {
-		t.Fatalf("buffered block = %q, want %q", got, "first-block")
-	}
-}
-
 func Test_Mojura_FailedBackendCommitDoesNotLeakToKiroku(t *testing.T) {
 	var (
 		srcDir = t.TempDir()

@@ -143,8 +143,6 @@ func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error)
 type Mojura[T Value] struct {
 	// Closed state mutex
 	mux sync.RWMutex
-	// Write serialization mutex keeps backend commits and Kiroku flushes in lockstep
-	writeMux sync.Mutex
 
 	db  backend.Backend
 	out Logger
@@ -536,24 +534,14 @@ func (m *Mojura[T]) importReader(txn *Transaction[T], t kiroku.Type, r *kiroku.R
 }
 
 func (m *Mojura[T]) transaction(fn func(backend.Transaction, action.BlockWriter) (Transaction[T], error)) (err error) {
-	m.writeMux.Lock()
-	defer m.writeMux.Unlock()
-
-	var buf blockBuffer
-	if err = m.db.Transaction(func(txn backend.Transaction) (err error) {
-		var t Transaction[T]
-		defer t.teardown()
-		t, err = fn(txn, &buf)
-		return err
-	}); err != nil {
-		return err
-	}
-
-	if buf.len() == 0 {
-		return nil
-	}
-
-	return m.p.Transaction(buf.flush)
+	return m.p.Transaction(func(ktxn *kiroku.Transaction) (err error) {
+		return m.db.Transaction(func(txn backend.Transaction) (err error) {
+			var t Transaction[T]
+			defer t.teardown()
+			t, err = fn(txn, ktxn)
+			return err
+		})
+	})
 }
 
 func (m *Mojura[T]) runTransaction(ctx context.Context, txn backend.Transaction, bw action.BlockWriter, fn TransactionFn[T]) (t Transaction[T], err error) {
