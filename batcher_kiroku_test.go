@@ -1980,7 +1980,9 @@ func Test_Mojura_ChunkedSnapshotImport(t *testing.T) {
 	})
 
 	t.Run("error paths", func(t *testing.T) {
+		hook := &hookBackend{}
 		opts := MakeOpts("snap-errors", t.TempDir())
+		opts.Initializer = &hookBackendInitializer{inner: kura.New(), hook: hook}
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 
 		// 1. Seek error.
@@ -2882,7 +2884,8 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 			t.Fatalf("populateBulkSnapshot(meta put err) = %v, want %v", err, metaPutErr)
 		}
 
-		// 3. writeBulkBatch relationship bucket GetOrCreateBucket and Put errors.
+		// 3. writeBulkBatch entry Put, relationship GetOrCreateBucket, and relationship Put errors.
+		entryPutErr := errors.New("entry put boom")
 		relCreateErr := errors.New("rel create boom")
 		relPutErr := errors.New("rel put boom")
 		entries := []bulkDecodedEntry{
@@ -2893,6 +2896,15 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 			},
 		}
 		var meta metadata
+		if err := writeBulkBatch(
+			&mockBackendBucket{putErr: entryPutErr},
+			[]backend.Bucket{&mockBackendBucket{}},
+			entries,
+			&meta,
+		); !errors.Is(err, entryPutErr) {
+			t.Fatalf("writeBulkBatch(entry put err) = %v, want %v", err, entryPutErr)
+		}
+
 		if err := writeBulkBatch(
 			&mockBackendBucket{},
 			[]backend.Bucket{&mockBackendBucket{getOrCreateErrors: map[string]error{"u1": relCreateErr}}},

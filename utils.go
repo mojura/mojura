@@ -3,7 +3,10 @@ package mojura
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"reflect"
 	"runtime"
 	"slices"
@@ -372,4 +375,18 @@ func writeBulkBatch(
 	}
 
 	return nil
+}
+
+func readStreamEntry[T Value](sr streamReader, se StreamEncoder, entryID []byte) (val T, err error) {
+	if err = sr.Read(entryID, func(r io.ReadSeeker) (err error) {
+		return se.Decode(r, &val)
+	}); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return val, ErrEntryNotFound
+		}
+
+		return val, err
+	}
+
+	return val, nil
 }

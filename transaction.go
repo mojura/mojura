@@ -6,12 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/mojura/backend"
 	"github.com/mojura/enkodo"
 	"github.com/mojura/kiroku"
 	"github.com/mojura/mojura/action"
 )
+
+type streamReader interface {
+	Read(key []byte, fn func(io.ReadSeeker) error) error
+}
+
+type streamWriter interface {
+	Write(key []byte, fn func(io.Writer) error) error
+}
 
 func makeTransaction[T Value](ctx context.Context, m *Mojura[T], txn backend.Transaction, bw action.BlockWriter) (t Transaction[T]) {
 	t.m = m
@@ -77,9 +86,50 @@ func (t *Transaction[T]) getMetaBucket() (bkt backend.Bucket, err error) {
 }
 
 func (t *Transaction[T]) get(entryID []byte) (val T, err error) {
-	var bs []byte
-	if bs, err = t.getBytes(entryID); err != nil {
+	if err = t.cc.isDone(); err != nil {
 		return val, err
+	}
+
+	var bkt backend.Bucket
+	if bkt, err = t.getEntriesBucket(); err != nil {
+		return val, err
+	}
+
+	if sr, se, ok := t.streamReaderFor(bkt); ok {
+		return readStreamEntry[T](sr, se, entryID)
+	}
+
+	return t.getEntryFromBytes(bkt, entryID)
+}
+
+func (t *Transaction[T]) streamReaderFor(bkt backend.Bucket) (sr streamReader, se StreamEncoder, ok bool) {
+	if sr, ok = bkt.(streamReader); !ok {
+		return nil, nil, false
+	}
+
+	if se, ok = t.m.opts.Encoder.(StreamEncoder); !ok {
+		return nil, nil, false
+	}
+
+	return sr, se, true
+}
+
+func (t *Transaction[T]) streamWriterFor(bkt backend.Bucket) (sw streamWriter, se StreamEncoder, ok bool) {
+	if sw, ok = bkt.(streamWriter); !ok {
+		return nil, nil, false
+	}
+
+	if se, ok = t.m.opts.Encoder.(StreamEncoder); !ok {
+		return nil, nil, false
+	}
+
+	return sw, se, true
+}
+
+func (t *Transaction[T]) getEntryFromBytes(bkt backend.Bucket, entryID []byte) (val T, err error) {
+	var bs []byte
+	if bs = bkt.Get(entryID); len(bs) == 0 {
+		return val, ErrEntryNotFound
 	}
 
 	if err = t.m.unmarshal(bs, &val); err != nil {
@@ -152,6 +202,28 @@ func (t *Transaction[T]) insertEntryBytes(entryID, bs []byte) (err error) {
 
 	aw := action.MakeWriter(t.bw)
 	return aw.Write(entryID, bs)
+}
+
+func (t *Transaction[T]) streamEntry(sw streamWriter, se StreamEncoder, entryID []byte, val T) (err error) {
+	if err = t.cc.isDone(); err != nil {
+		return err
+	}
+
+	if t.bw == nil || t.bw == nopBW {
+		return sw.Write(entryID, func(w io.Writer) (err error) {
+			return se.Encode(w, val)
+		})
+	}
+
+	var buf bytes.Buffer
+	if err = sw.Write(entryID, func(w io.Writer) (err error) {
+		return se.Encode(io.MultiWriter(w, &buf), val)
+	}); err != nil {
+		return err
+	}
+
+	aw := action.MakeWriter(t.bw)
+	return aw.Write(entryID, buf.Bytes())
 }
 
 func (t *Transaction[T]) deleteEntry(entryID []byte) (err error) {
@@ -489,6 +561,24 @@ func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (u
 	}
 
 	setEssentialValues(entryID, modified)
+
+	var bkt backend.Bucket
+	if bkt, err = t.getEntriesBucket(); err != nil {
+		return updated, err
+	}
+
+	if sw, se, ok := t.streamWriterFor(bkt); ok {
+		// Update relationships (if needed)
+		if err = t.updateRelationships(entryID, relationships, t.m.getRelationships(modified)); err != nil {
+			return updated, fmt.Errorf("error updating relationships: %w", err)
+		}
+
+		if err = t.streamEntry(sw, se, entryID, modified); err != nil {
+			return updated, err
+		}
+
+		return modified, nil
+	}
 
 	var bs []byte
 	if bs, err = t.m.marshal(modified); err != nil {
