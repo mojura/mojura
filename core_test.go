@@ -1826,6 +1826,17 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 		if err := txn.insertEntryBytes([]byte("k2"), []byte("{}")); !errors.Is(err, putErr) {
 			t.Fatalf("insertEntryBytes(putErr) error = %v, want %v", err, putErr)
 		}
+
+		// Non-streaming edit error when updateRelationships fails.
+		noRelTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
+			buckets: map[string]backend.Bucket{
+				"entries": &mockBackendBucket{},
+				"meta":    &mockBackendBucket{},
+			},
+		}, nil)
+		if _, err := noRelTxn.put([]byte("k3"), &in); !errors.Is(err, ErrNotInitialized) {
+			t.Fatalf("put with missing relationships bucket error = %v, want ErrNotInitialized", err)
+		}
 	})
 
 	t.Run("ForEach ForEachID AppendFiltered AppendFilteredIDs nil opts and errors", func(t *testing.T) {
@@ -1884,6 +1895,10 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 
 		if _, err := emptyTxn.getEntriesBucket(); !errors.Is(err, ErrNotInitialized) {
 			t.Fatalf("getEntriesBucket(missing) = %v, want ErrNotInitialized", err)
+		}
+
+		if _, err := emptyTxn.get([]byte("id")); !errors.Is(err, ErrNotInitialized) {
+			t.Fatalf("get(missing entries bucket) = %v, want ErrNotInitialized", err)
 		}
 
 		if _, err := emptyTxn.getBytes([]byte("id")); !errors.Is(err, ErrNotInitialized) {
@@ -2307,4 +2322,154 @@ func Test_Core_Concurrent_Race(t *testing.T) {
 	if closedWins.Load() != 1 {
 		t.Fatalf("concurrent Close() succeeded %d times, want 1", closedWins.Load())
 	}
+}
+
+type splitReadWriteBackend struct {
+	readDB   backend.Backend
+	writeTxn backend.Transaction
+}
+
+func (b *splitReadWriteBackend) Transaction(fn func(backend.Transaction) error) (err error) {
+	return fn(b.writeTxn)
+}
+
+func (b *splitReadWriteBackend) ReadTransaction(fn func(backend.Transaction) error) (err error) {
+	return b.readDB.ReadTransaction(fn)
+}
+
+func (b *splitReadWriteBackend) Close() (err error) {
+	return b.readDB.Close()
+}
+
+type cancelOnIterateBucket struct {
+	backend.Bucket
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnIterateBucket) Cursor() (c backend.Cursor) {
+	b.cancel()
+	return b.Bucket.Cursor()
+}
+
+func (b *cancelOnIterateBucket) ForEach(fn func(key, value []byte) error) (err error) {
+	b.cancel()
+	return b.Bucket.ForEach(fn)
+}
+
+func Test_Mojura_HistoryAndCopyEntriesErrors(t *testing.T) {
+	t.Run("dumpHistory and copyEntries canceled context", func(t *testing.T) {
+		var (
+			src *kiroku.IOSource
+			m   *Mojura[*testStruct]
+			err error
+		)
+
+		if src, err = kiroku.NewIOSource(t.TempDir()); err != nil {
+			t.Fatalf("NewIOSource() failed: %v", err)
+		}
+
+		opts := MakeOpts("history-cancel", t.TempDir())
+		opts.Source = src
+		if m, err = New[*testStruct](opts, "users", "contacts", "groups", "tags"); err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+		t.Cleanup(func() {
+			_ = m.Close()
+		})
+
+		entry := makeTestStruct("u1", "c1", "g1", "v1")
+		if _, err = m.New(&entry); err != nil {
+			t.Fatalf("New(entry) failed: %v", err)
+		}
+
+		err = m.ReadTransaction(context.Background(), func(txn *Transaction[*testStruct]) (err error) {
+			entriesBkt := txn.txn.GetBucket(entriesBktKey)
+
+			dumpCtx, dumpCancel := context.WithCancel(context.Background())
+			defer dumpCancel()
+			dumpTxn := makeTransaction(dumpCtx, m, &mockBackendTxn{
+				buckets: map[string]backend.Bucket{
+					string(entriesBktKey): &cancelOnIterateBucket{
+						Bucket: entriesBkt,
+						cancel: dumpCancel,
+					},
+				},
+			}, nil)
+
+			if _, dumpErr := m.dumpHistory(&dumpTxn); !errors.Is(dumpErr, context.Canceled) {
+				t.Fatalf("dumpHistory(canceled) = %v, want context.Canceled", dumpErr)
+			}
+
+			copyCtx, copyCancel := context.WithCancel(context.Background())
+			defer copyCancel()
+			copyTxn := makeTransaction(copyCtx, m, &mockBackendTxn{
+				buckets: map[string]backend.Bucket{
+					string(entriesBktKey): &cancelOnIterateBucket{
+						Bucket: entriesBkt,
+						cancel: copyCancel,
+					},
+				},
+			}, nil)
+
+			if copyErr := m.copyEntries(&copyTxn); !errors.Is(copyErr, context.Canceled) {
+				t.Fatalf("copyEntries(canceled) = %v, want context.Canceled", copyErr)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("ReadTransaction() failed: %v", err)
+		}
+	})
+
+	t.Run("buildHistory propagates dumpHistory failure", func(t *testing.T) {
+		var (
+			src *kiroku.IOSource
+			m   *Mojura[*testStruct]
+			err error
+		)
+
+		if src, err = kiroku.NewIOSource(t.TempDir()); err != nil {
+			t.Fatalf("NewIOSource() failed: %v", err)
+		}
+
+		opts := MakeOpts("build-history-fail", t.TempDir())
+		opts.Source = src
+		if m, err = New[*testStruct](opts, "users", "contacts", "groups", "tags"); err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+		t.Cleanup(func() {
+			_ = m.Close()
+		})
+
+		// Seed an entry directly in the backend so hasEntries is true while kiroku meta remains empty.
+		err = m.db.Transaction(func(btxn backend.Transaction) (err error) {
+			return btxn.GetBucket(entriesBktKey).Put([]byte("00000001"), []byte(`{"id":"00000001"}`))
+		})
+		if err != nil {
+			t.Fatalf("seed entry failed: %v", err)
+		}
+
+		origDB := m.db
+		m.db = &splitReadWriteBackend{
+			readDB: origDB,
+			writeTxn: &mockBackendTxn{
+				buckets: map[string]backend.Bucket{
+					"meta": &mockBackendBucket{},
+				},
+			},
+		}
+		defer func() {
+			m.db = origDB
+		}()
+
+		err = m.buildHistory()
+		if !errors.Is(err, ErrNotInitialized) {
+			t.Fatalf("buildHistory() error = %v, want ErrNotInitialized", err)
+		}
+
+		if !strings.Contains(err.Error(), "error building history:") || !strings.Contains(err.Error(), "error encountered while dumping to history file:") {
+			t.Fatalf("buildHistory() error = %q, want wrapped history dump context", err.Error())
+		}
+	})
 }

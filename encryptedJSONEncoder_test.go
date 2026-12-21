@@ -2,7 +2,9 @@ package mojura
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -528,5 +530,39 @@ func Test_EncryptedJSONEncoder_ZeroValueAndInvalidKeyErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type errRandReader struct {
+	err error
+}
+
+func (r errRandReader) Read(_ []byte) (n int, err error) {
+	return 0, r.err
+}
+
+func Test_EncryptedJSONEncoder_EncryptNonceError(t *testing.T) {
+	var (
+		enc *EncryptedJSONEncoder
+		err error
+	)
+
+	if enc, err = NewEncryptedJSONEncoder("0123456789abcdef"); err != nil {
+		t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
+	}
+
+	wantErr := errors.New("entropy unavailable")
+	origReader := rand.Reader
+	rand.Reader = errRandReader{err: wantErr}
+	defer func() {
+		rand.Reader = origReader
+	}()
+
+	if _, err = enc.Marshal(map[string]string{"name": "value"}); !errors.Is(err, wantErr) {
+		t.Fatalf("Marshal() error = %v, want %v", err, wantErr)
+	}
+
+	if !strings.Contains(err.Error(), "generate nonce:") {
+		t.Fatalf("Marshal() error = %q, want generate nonce context", err.Error())
 	}
 }
