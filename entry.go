@@ -17,17 +17,17 @@ func (e *Entry) GetID() (id string) {
 	return e.ID
 }
 
-// GetCreatedAt will get the created at timestamp
+// GetCreatedAt returns the creation timestamp in Unix seconds.
 func (e *Entry) GetCreatedAt() (createdAt int64) {
 	return e.CreatedAt
 }
 
-// GetUpdatedAt will get the updated at timestamp
+// GetUpdatedAt returns the update timestamp in Unix seconds.
 func (e *Entry) GetUpdatedAt() (updatedAt int64) {
 	return e.UpdatedAt
 }
 
-// GetRelationshipIDs will get the associated relationship IDs
+// GetRelationshipIDs returns an empty string.
 // Deprecated: This method is now deprecated. The method has been kept and the signature
 // has been changed to ensure previous use of this method would be easily caught by
 // the compiler. If this method was removed, the fear is that the prior use of the

@@ -186,11 +186,11 @@ func (m *Mojura[T]) init(relationships []string) (err error) {
 		return fmt.Errorf("error initializing buckets: %w", err)
 	}
 
-	switch {
-	case !m.opts.IsMirror:
-		return m.primaryInitialization()
-	default:
+	switch m.opts.IsMirror {
+	case true:
 		return m.mirrorInitialization()
+	default:
+		return m.primaryInitialization()
 	}
 }
 
@@ -217,6 +217,7 @@ func (m *Mojura[T]) closeResources() (err error) {
 	if m.db != nil {
 		dbErr = m.db.Close()
 	}
+
 	m.mux.Unlock()
 
 	return errors.Join(cErr, dbErr)
@@ -392,11 +393,11 @@ func (m *Mojura[T]) purge(txn backend.Transaction) (err error) {
 	return m.initBuckets(txn)
 }
 
-func (m *Mojura[T]) marshal(val interface{}) (bs []byte, err error) {
+func (m *Mojura[T]) marshal(val any) (bs []byte, err error) {
 	return m.opts.Encoder.Marshal(val)
 }
 
-func (m *Mojura[T]) unmarshal(bs []byte, val interface{}) (err error) {
+func (m *Mojura[T]) unmarshal(bs []byte, val any) (err error) {
 	return m.opts.Encoder.Unmarshal(bs, val)
 }
 
@@ -414,6 +415,7 @@ func (m *Mojura[T]) onImport(t kiroku.Type, r *kiroku.Reader) (err error) {
 			return m.importReader(txn, r)
 		})
 	}
+
 	if err != nil {
 		return err
 	}
@@ -443,8 +445,7 @@ func (m *Mojura[T]) snapshotChunkLimits() (maxBlocks, maxBytes int) {
 
 func (m *Mojura[T]) importSnapshot(r *kiroku.Reader) (err error) {
 	if br, ok := m.db.(bulkReplacer); ok {
-		err = m.importSnapshotBulk(br, r)
-		if !errors.Is(err, errFallbackChunkedSnapshot) {
+		if err = m.importSnapshotBulk(br, r); !errors.Is(err, errFallbackChunkedSnapshot) {
 			return err
 		}
 	}
@@ -979,7 +980,7 @@ func (m *Mojura[T]) Exists(entryID string) (exists bool, err error) {
 	return exists, err
 }
 
-// Get will attempt to get an entry by ID
+// Get returns the entry for entryID.
 func (m *Mojura[T]) Get(entryID string) (val T, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		val, err = txn.get([]byte(entryID))
@@ -989,7 +990,7 @@ func (m *Mojura[T]) Get(entryID string) (val T, err error) {
 	return val, err
 }
 
-// GetFiltered will attempt to get the filtered entries
+// GetFiltered returns entries matching o and a continuation token.
 func (m *Mojura[T]) GetFiltered(o *FilteringOpts) (filtered []T, lastID string, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		filtered, lastID, err = txn.GetFiltered(o)
@@ -999,7 +1000,7 @@ func (m *Mojura[T]) GetFiltered(o *FilteringOpts) (filtered []T, lastID string, 
 	return filtered, lastID, err
 }
 
-// GetFilteredIDs will attempt to get the filtered entry IDs
+// GetFilteredIDs returns entry IDs matching o and a continuation token.
 func (m *Mojura[T]) GetFilteredIDs(o *FilteringOpts) (filtered []string, lastID string, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		filtered, lastID, err = txn.GetFilteredIDs(o)
@@ -1009,7 +1010,7 @@ func (m *Mojura[T]) GetFilteredIDs(o *FilteringOpts) (filtered []string, lastID 
 	return filtered, lastID, err
 }
 
-// AppendFiltered will attempt to append all entries associated with a set of given filters
+// AppendFiltered appends entries matching o to in and returns a continuation token.
 func (m *Mojura[T]) AppendFiltered(in []T, o *FilteringOpts) (filtered []T, lastID string, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		filtered, lastID, err = txn.appendFiltered(in, o)
@@ -1019,7 +1020,7 @@ func (m *Mojura[T]) AppendFiltered(in []T, o *FilteringOpts) (filtered []T, last
 	return filtered, lastID, err
 }
 
-// AppendFilteredIDs will attempt to append all entry IDs associated with a set of given filters
+// AppendFilteredIDs appends entry IDs matching o to in and returns a continuation token.
 func (m *Mojura[T]) AppendFilteredIDs(in []string, o *FilteringOpts) (filtered []string, lastID string, err error) {
 	err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		filtered, lastID, err = txn.appendFilteredIDs(in, o)
@@ -1051,21 +1052,21 @@ func (m *Mojura[T]) GetLast(o *FilteringOpts) (val T, err error) {
 	return val, err
 }
 
-// ForEach will iterate through each of the entries
+// ForEach iterates through entries matching o.
 func (m *Mojura[T]) ForEach(fn ForEachFn[T], o *FilteringOpts) (err error) {
 	return m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		return txn.ForEach(fn, o)
 	})
 }
 
-// ForEachID will iterate through each of the entry IDs
+// ForEachID iterates through entry IDs matching o.
 func (m *Mojura[T]) ForEachID(fn ForEachIDFn, o *FilteringOpts) (err error) {
 	return m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		return txn.ForEachID(fn, o)
 	})
 }
 
-// Cursor will return an iterating cursor
+// Cursor opens a read transaction and passes a cursor for fs to fn.
 func (m *Mojura[T]) Cursor(fn func(Cursor[T]) error, fs ...Filter) (err error) {
 	if err = m.ReadTransaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		var c Cursor[T]
@@ -1093,7 +1094,7 @@ func (m *Mojura[T]) Put(entryID string, val T) (updated T, err error) {
 	return updated, err
 }
 
-// Update will attempt to edit an entry by ID
+// Update modifies an existing entry and updates its relationship indexes.
 func (m *Mojura[T]) Update(entryID string, fn UpdateFn[T]) (updated T, err error) {
 	err = m.Transaction(context.Background(), func(txn *Transaction[T]) (err error) {
 		updated, err = txn.update([]byte(entryID), fn)
@@ -1130,7 +1131,7 @@ func (m *Mojura[T]) Transaction(ctx context.Context, fn func(*Transaction[T]) er
 		return ErrMirrorCannotPerformWriteActions
 	}
 
-	return m.transaction(func(txn backend.Transaction, bw action.BlockWriter) (Transaction[T], error) {
+	return m.transaction(func(txn backend.Transaction, bw action.BlockWriter) (t Transaction[T], err error) {
 		return m.runTransaction(ctx, txn, bw, fn)
 	})
 }
@@ -1160,6 +1161,7 @@ func (m *Mojura[T]) Batch(ctx context.Context, fn func(*Transaction[T]) error) (
 	m.mux.RLock()
 	closed := m.closed
 	m.mux.RUnlock()
+
 	if closed {
 		return ErrIsClosed
 	}
@@ -1243,6 +1245,7 @@ func (m *Mojura[T]) Close() (err error) {
 	if db != nil {
 		dbErr = db.Close()
 	}
+
 	m.mux.Unlock()
 
 	return errors.Join(cErr, dbErr)
