@@ -680,14 +680,18 @@ func Test_Stream_And_Transaction_ErrorPaths(t *testing.T) {
 		t.Fatalf("getEntryFromBytes(bad json) err = %v, want unmarshal error", err)
 	}
 
-	// 3. edit getEntriesBucket error (missing entries bucket) and streaming updateRelationships error.
-	noEntriesTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
-		buckets: map[string]backend.Bucket{},
+	// 3. edit getEntriesBucket error (context canceled during fn) and streaming updateRelationships error.
+	editCtx, editCancel := context.WithCancel(context.Background())
+	editCancelTxn := makeTransaction(editCtx, m, &mockBackendTxn{
+		buckets: map[string]backend.Bucket{
+			string(entriesBktKey): newStreamMockBucket(),
+		},
 	}, nil)
-	if _, err := noEntriesTxn.edit([]byte("k1"), func(_ *testStruct) (*testStruct, error) {
+	if _, err := editCancelTxn.edit([]byte("k1"), func(_ *testStruct) (*testStruct, error) {
+		editCancel()
 		return &in, nil
-	}, true); !errors.Is(err, ErrNotInitialized) {
-		t.Fatalf("edit(missing entries bucket) err = %v, want ErrNotInitialized", err)
+	}, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("edit(canceled before getEntriesBucket) err = %v, want context.Canceled", err)
 	}
 
 	relErrTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
