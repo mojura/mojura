@@ -3,6 +3,7 @@ package mojura
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -67,7 +68,11 @@ var (
 const (
 	defaultSnapshotChunkMaxBlocks = 4096
 	defaultSnapshotChunkMaxBytes  = 16 << 20
+	snapshotBulkBatchSize         = 64
+	snapshotBulkMaxWorkers        = 16
 )
+
+var errFallbackChunkedSnapshot = errors.New("fallback to chunked snapshot import")
 
 // New opens a database for T with relationship index buckets discovered from
 // `mojura:"rel:<bucket>"` struct tags, passed explicitly in relationships, or
@@ -437,6 +442,270 @@ func (m *Mojura[T]) snapshotChunkLimits() (maxBlocks, maxBytes int) {
 }
 
 func (m *Mojura[T]) importSnapshot(r *kiroku.Reader) (err error) {
+	if br, ok := m.db.(bulkReplacer); ok {
+		err = m.importSnapshotBulk(br, r)
+		if !errors.Is(err, errFallbackChunkedSnapshot) {
+			return err
+		}
+	}
+
+	return m.importSnapshotChunked(r)
+}
+
+func (m *Mojura[T]) importSnapshotBulk(br bulkReplacer, r *kiroku.Reader) (err error) {
+	m.mux.RLock()
+	defer m.mux.RUnlock()
+
+	if m.dbClosed {
+		return ErrIsClosed
+	}
+
+	rs := r.ReadSeeker()
+	if _, err = rs.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("Mojura.importSnapshot(): error seeking to start: %w", err)
+	}
+
+	var (
+		sw    stopwatch.Stopwatch
+		count int
+	)
+
+	sw.Start()
+	if err = br.BulkReplace(func(btxn backend.Transaction) (txnErr error) {
+		count, txnErr = m.populateBulkSnapshot(btxn, rs)
+		return txnErr
+	}); err != nil {
+		return err
+	}
+
+	m.out.Info("Successfully processed %d blocks in %v", count, sw.Stop())
+	return nil
+}
+
+func (m *Mojura[T]) populateBulkSnapshot(btxn backend.Transaction, rs io.ReadSeeker) (count int, err error) {
+	var (
+		entriesBkt backend.Bucket
+		metaBkt    backend.Bucket
+		relBuckets []backend.Bucket
+	)
+
+	if entriesBkt, metaBkt, relBuckets, err = m.initBulkSnapshotBuckets(btxn); err != nil {
+		return 0, err
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		workers    = snapshotBulkWorkers()
+		jobs       = make(chan []kiroku.Block, workers)
+		results    = make(chan bulkDecodeResult, workers)
+		closerDone = make(chan struct{})
+		readerWG   sync.WaitGroup
+		workersWG  sync.WaitGroup
+		readErr    error
+	)
+
+	readerWG.Add(1)
+	go func() {
+		defer readerWG.Done()
+		defer close(jobs)
+
+		rdr := enkodo.NewReader(rs)
+		batch := make([]kiroku.Block, 0, snapshotBulkBatchSize)
+		for {
+			var (
+				b         kiroku.Block
+				decodeErr error
+			)
+
+			if decodeErr = rdr.Decode(&b); decodeErr != nil {
+				if errors.Is(decodeErr, io.EOF) {
+					break
+				}
+
+				readErr = fmt.Errorf("Mojura.importSnapshot(): error decoding block: %w", decodeErr)
+				cancel()
+				return
+			}
+
+			batch = append(batch, b)
+			if len(batch) < snapshotBulkBatchSize {
+				continue
+			}
+
+			select {
+			case jobs <- batch:
+				batch = make([]kiroku.Block, 0, snapshotBulkBatchSize)
+			case <-ctx.Done():
+				return
+			}
+		}
+
+		if len(batch) > 0 {
+			select {
+			case jobs <- batch:
+			case <-ctx.Done():
+			}
+		}
+	}()
+
+	workersWG.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer workersWG.Done()
+
+			for batch := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+
+				res := m.decodeBulkBatch(batch)
+				select {
+				case results <- res:
+				case <-ctx.Done():
+					return
+				}
+
+				if res.err != nil {
+					cancel()
+					return
+				}
+			}
+		}()
+	}
+
+	go func() {
+		workersWG.Wait()
+		close(results)
+		close(closerDone)
+	}()
+
+	var (
+		meta     metadata
+		writeErr error
+	)
+
+	for res := range results {
+		if res.err != nil {
+			writeErr = res.err
+			cancel()
+			break
+		}
+
+		if writeErr = writeBulkBatch(entriesBkt, relBuckets, res.entries, &meta); writeErr != nil {
+			cancel()
+			break
+		}
+
+		count += len(res.entries)
+	}
+
+	readerWG.Wait()
+	<-closerDone
+
+	if writeErr != nil {
+		return 0, writeErr
+	}
+
+	if readErr != nil {
+		return 0, readErr
+	}
+
+	var metaBytes []byte
+	if metaBytes, err = json.Marshal(meta); err != nil {
+		return 0, fmt.Errorf("error marshaling metadata: %w", err)
+	}
+
+	if err = metaBkt.Put([]byte("value"), metaBytes); err != nil {
+		return 0, fmt.Errorf("error saving metadata: %w", err)
+	}
+
+	return count, nil
+}
+
+func (m *Mojura[T]) initBulkSnapshotBuckets(btxn backend.Transaction) (entriesBkt, metaBkt backend.Bucket, relBuckets []backend.Bucket, err error) {
+	if entriesBkt, err = btxn.GetOrCreateBucket(entriesBktKey); err != nil {
+		return nil, nil, nil, fmt.Errorf("create entries bucket: %w", err)
+	}
+
+	if _, err = btxn.GetOrCreateBucket(lookupsBktKey); err != nil {
+		return nil, nil, nil, fmt.Errorf("create lookups bucket: %w", err)
+	}
+
+	if metaBkt, err = btxn.GetOrCreateBucket(metaBktKey); err != nil {
+		return nil, nil, nil, fmt.Errorf("create meta bucket: %w", err)
+	}
+
+	var relationshipsBkt backend.Bucket
+	if relationshipsBkt, err = btxn.GetOrCreateBucket(relationshipsBktKey); err != nil {
+		return nil, nil, nil, fmt.Errorf("create relationships bucket: %w", err)
+	}
+
+	relBuckets = make([]backend.Bucket, len(m.relationships))
+	for i, relationship := range m.relationships {
+		if relBuckets[i], err = relationshipsBkt.GetOrCreateBucket(relationship); err != nil {
+			return nil, nil, nil, fmt.Errorf("create relationship bucket <%s>: %w", relationship, err)
+		}
+	}
+
+	return entriesBkt, metaBkt, relBuckets, nil
+}
+
+func (m *Mojura[T]) decodeBulkBatch(batch []kiroku.Block) (res bulkDecodeResult) {
+	entries := make([]bulkDecodedEntry, 0, len(batch))
+	for _, b := range batch {
+		var (
+			a   action.Action
+			err error
+		)
+
+		if err = enkodo.NewReader(bytes.NewReader(b)).Decode(&a); err != nil {
+			res.err = fmt.Errorf("processBlock(): error decoding action: %w", err)
+			return res
+		}
+
+		if a.Type != action.TypeWrite {
+			res.err = errFallbackChunkedSnapshot
+			return res
+		}
+
+		if len(a.Key) == 0 {
+			res.err = fmt.Errorf("processBlock(): error putting entry <>: %w", ErrEmptyEntryID)
+			return res
+		}
+
+		var val T
+		if val, err = m.newValueFromBytes(a.Value); err != nil {
+			res.err = fmt.Errorf("processBlock(): error getting new value from bytes: %w", err)
+			return res
+		}
+
+		rels := m.getRelationships(val)
+		if len(rels) > len(m.relationships) {
+			res.err = fmt.Errorf("processBlock(): error putting entry <%s>: %w", string(a.Key), ErrInvalidNumberOfRelationships)
+			return res
+		}
+
+		entry := bulkDecodedEntry{
+			key:   a.Key,
+			value: a.Value,
+			rels:  rels,
+		}
+
+		if idx, parseErr := parseIDAsIndex(a.Key); parseErr == nil {
+			entry.index = idx
+			entry.hasIndex = true
+		}
+
+		entries = append(entries, entry)
+	}
+
+	res.entries = entries
+	return res
+}
+
+func (m *Mojura[T]) importSnapshotChunked(r *kiroku.Reader) (err error) {
 	var (
 		sw     stopwatch.Stopwatch
 		count  int
@@ -981,4 +1250,21 @@ func (m *Mojura[T]) Close() (err error) {
 
 type closer interface {
 	Close() error
+}
+
+type bulkReplacer interface {
+	BulkReplace(func(backend.Transaction) error) error
+}
+
+type bulkDecodedEntry struct {
+	key      []byte
+	value    []byte
+	rels     Relationships
+	index    uint64
+	hasIndex bool
+}
+
+type bulkDecodeResult struct {
+	entries []bulkDecodedEntry
+	err     error
 }

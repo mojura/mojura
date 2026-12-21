@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2074,4 +2075,752 @@ func (e *errReadSeeker) Seek(int64, int) (int64, error) {
 
 func (e *errReadSeeker) Close() error {
 	return nil
+}
+
+type mockBulkBackendInitializer struct {
+	inner backend.Initializer
+	bulk  *mockBulkBackend
+}
+
+func (i *mockBulkBackendInitializer) New(fp string) (b backend.Backend, err error) {
+	var inner backend.Backend
+	if inner, err = i.inner.New(fp); err != nil {
+		return nil, err
+	}
+
+	i.bulk.fp = fp
+	i.bulk.init = i.inner
+	i.bulk.inner = inner
+	return i.bulk, nil
+}
+
+type mockBulkBackend struct {
+	mux   sync.RWMutex
+	fp    string
+	init  backend.Initializer
+	inner backend.Backend
+
+	bulkCalls    atomic.Int64
+	writeTxns    atomic.Int64
+	failBulkErr  error
+	failPutAfter int64
+	failPutErr   error
+}
+
+func (b *mockBulkBackend) Transaction(fn func(backend.Transaction) error) (err error) {
+	b.writeTxns.Add(1)
+	b.mux.RLock()
+	inner := b.inner
+	b.mux.RUnlock()
+	return inner.Transaction(fn)
+}
+
+func (b *mockBulkBackend) ReadTransaction(fn func(backend.Transaction) error) (err error) {
+	b.mux.RLock()
+	inner := b.inner
+	b.mux.RUnlock()
+	return inner.ReadTransaction(fn)
+}
+
+func (b *mockBulkBackend) Close() (err error) {
+	b.mux.Lock()
+	inner := b.inner
+	b.mux.Unlock()
+	if inner == nil {
+		return nil
+	}
+
+	return inner.Close()
+}
+
+func (b *mockBulkBackend) BulkReplace(fn func(backend.Transaction) error) (err error) {
+	seq := b.bulkCalls.Add(1)
+
+	b.mux.Lock()
+	defer b.mux.Unlock()
+
+	if b.failBulkErr != nil {
+		return b.failBulkErr
+	}
+
+	tmpPath := fmt.Sprintf("%s.bulk.%d", b.fp, seq)
+	var next backend.Backend
+	if next, err = b.init.New(tmpPath); err != nil {
+		return err
+	}
+
+	var putCount atomic.Int64
+	if err = next.Transaction(func(txn backend.Transaction) (txnErr error) {
+		wo := &writeOnlyBulkTxn{
+			inner:        txn,
+			putCount:     &putCount,
+			failPutAfter: b.failPutAfter,
+			failPutErr:   b.failPutErr,
+		}
+		return fn(wo)
+	}); err != nil {
+		_ = next.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+
+	old := b.inner
+	b.inner = next
+	if old != nil {
+		_ = old.Close()
+	}
+
+	return nil
+}
+
+type writeOnlyBulkTxn struct {
+	inner        backend.Transaction
+	putCount     *atomic.Int64
+	failPutAfter int64
+	failPutErr   error
+}
+
+func (t *writeOnlyBulkTxn) GetBucket([]byte) backend.Bucket {
+	panic("writeOnlyBulkTxn.GetBucket must not be called during BulkReplace")
+}
+
+func (t *writeOnlyBulkTxn) GetOrCreateBucket(key []byte) (bkt backend.Bucket, err error) {
+	if bkt, err = t.inner.GetOrCreateBucket(key); err != nil {
+		return nil, err
+	}
+
+	return &writeOnlyBulkBucket{
+		inner:        bkt,
+		putCount:     t.putCount,
+		failPutAfter: t.failPutAfter,
+		failPutErr:   t.failPutErr,
+	}, nil
+}
+
+func (t *writeOnlyBulkTxn) DeleteBucket([]byte) error {
+	panic("writeOnlyBulkTxn.DeleteBucket must not be called during BulkReplace")
+}
+
+func (t *writeOnlyBulkTxn) ForEach(func(key, val []byte) error) error {
+	panic("writeOnlyBulkTxn.ForEach must not be called during BulkReplace")
+}
+
+func (t *writeOnlyBulkTxn) Cursor() backend.Cursor {
+	panic("writeOnlyBulkTxn.Cursor must not be called during BulkReplace")
+}
+
+type writeOnlyBulkBucket struct {
+	inner        backend.Bucket
+	putCount     *atomic.Int64
+	failPutAfter int64
+	failPutErr   error
+}
+
+func (b *writeOnlyBulkBucket) GetBucket([]byte) backend.Bucket {
+	panic("writeOnlyBulkBucket.GetBucket must not be called during BulkReplace")
+}
+
+func (b *writeOnlyBulkBucket) GetOrCreateBucket(key []byte) (bkt backend.Bucket, err error) {
+	if bkt, err = b.inner.GetOrCreateBucket(key); err != nil {
+		return nil, err
+	}
+
+	return &writeOnlyBulkBucket{
+		inner:        bkt,
+		putCount:     b.putCount,
+		failPutAfter: b.failPutAfter,
+		failPutErr:   b.failPutErr,
+	}, nil
+}
+
+func (b *writeOnlyBulkBucket) DeleteBucket([]byte) error {
+	panic("writeOnlyBulkBucket.DeleteBucket must not be called during BulkReplace")
+}
+
+func (b *writeOnlyBulkBucket) Get([]byte) []byte {
+	panic("writeOnlyBulkBucket.Get must not be called during BulkReplace")
+}
+
+func (b *writeOnlyBulkBucket) Put(key, val []byte) error {
+	n := b.putCount.Add(1)
+	if b.failPutErr != nil && n > b.failPutAfter {
+		return b.failPutErr
+	}
+
+	return b.inner.Put(key, val)
+}
+
+func (b *writeOnlyBulkBucket) Delete([]byte) error {
+	panic("writeOnlyBulkBucket.Delete must not be called during BulkReplace")
+}
+
+func (b *writeOnlyBulkBucket) ForEach(func(key, val []byte) error) error {
+	panic("writeOnlyBulkBucket.ForEach must not be called during BulkReplace")
+}
+
+func (b *writeOnlyBulkBucket) Cursor() backend.Cursor {
+	panic("writeOnlyBulkBucket.Cursor must not be called during BulkReplace")
+}
+
+type bulkTagEntry struct {
+	Entry
+
+	Owner string   `json:"owner" mojura:"rel:owners"`
+	Tags  []string `json:"tags" mojura:"rel:tags"`
+	Value string   `json:"value"`
+}
+
+func Test_Mojura_BulkSnapshotImport(t *testing.T) {
+	t.Run("multi-entry snapshot with relationships tags and mixed IDs", func(t *testing.T) {
+		entries := []testSnapshotEntry{
+			{id: "00000000", val: newTestStruct("u-even", "c0", "g-a", "val-0", "t-alpha", "t-shared")},
+			{id: "00000001", val: newTestStruct("u-odd", "c1", "g-a", "val-1", "t-beta")},
+			{id: "00000002", val: newTestStruct("u-even", "c2", "g-a", "val-2", "t-shared", "")},
+			{id: "00000003", val: newTestStruct("u-odd", "", "g-b", "val-3")},
+			{id: "00000004", val: newTestStruct("u-even", "c4", "g-b", "val-4", "t-alpha")},
+			{id: "00000005", val: newTestStruct("u-odd", "c5", "g-b", "val-5", "t-beta", "t-shared")},
+			{id: "00000006", val: newTestStruct("u-even", "c6", "g-c", "val-6")},
+			{id: "00000007", val: newTestStruct("u-odd", "c7", "g-c", "val-7", "t-gamma")},
+			{id: "custom-a", val: newTestStruct("u-custom", "c8", "g-c", "val-custom", "t-shared")},
+			{id: "00000015", val: newTestStruct("u-high", "c9", "g-c", "val-15", "t-alpha")},
+		}
+
+		var (
+			bulk        = &mockBulkBackend{}
+			importCalls int
+			importType  kiroku.Type
+		)
+
+		opts := MakeOpts("bulk-multi", t.TempDir())
+		opts.Initializer = &mockBulkBackendInitializer{inner: kura.New(), bulk: bulk}
+		opts.OnImport = func(kt kiroku.Type, _ *action.Reader) {
+			importCalls++
+			importType = kt
+		}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+		if _, err := m.Put("stale", newTestStruct("u-stale", "c-stale", "g-stale", "stale", "t-stale")); err != nil {
+			t.Fatalf("Put(stale) failed: %v", err)
+		}
+
+		beforeTxns := bulk.writeTxns.Load()
+		snapshotBytes := buildSnapshotBytes(t, entries)
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(snapshotBytes))); err != nil {
+			t.Fatalf("onImport(TypeSnapshot) failed: %v", err)
+		}
+
+		if got := bulk.bulkCalls.Load(); got != 1 {
+			t.Fatalf("BulkReplace calls = %d, want 1", got)
+		}
+
+		if gotTxns := bulk.writeTxns.Load() - beforeTxns; gotTxns != 0 {
+			t.Fatalf("chunked write transactions = %d, want 0", gotTxns)
+		}
+
+		if importCalls != 1 || importType != kiroku.TypeSnapshot {
+			t.Fatalf("OnImport called %d times with type %v, want 1 with TypeSnapshot", importCalls, importType)
+		}
+
+		if exists, err := m.Exists("stale"); err != nil || exists {
+			t.Fatalf("Exists(stale) = (%v, %v), want (false, nil)", exists, err)
+		}
+
+		for _, e := range entries {
+			got, err := m.Get(e.id)
+			if err != nil {
+				t.Fatalf("Get(%q) failed: %v", e.id, err)
+			}
+
+			if got.Value != e.val.Value || got.UserID != e.val.UserID {
+				t.Fatalf("Get(%q) = (%q, %q), want (%q, %q)", e.id, got.Value, got.UserID, e.val.Value, e.val.UserID)
+			}
+		}
+
+		even, _, err := m.GetFiltered(NewFilteringOpts(filters.Match("users", "u-even")))
+		if err != nil {
+			t.Fatalf("GetFiltered(u-even) failed: %v", err)
+		}
+
+		if len(even) != 4 {
+			t.Fatalf("GetFiltered(u-even) len = %d, want 4", len(even))
+		}
+
+		shared, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("tags", "t-shared")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(t-shared) failed: %v", err)
+		}
+
+		if len(shared) != 4 {
+			t.Fatalf("GetFilteredIDs(t-shared) = %v (len %d), want len 4", shared, len(shared))
+		}
+
+		staleTag, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("tags", "t-stale")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(t-stale) failed: %v", err)
+		}
+
+		if len(staleTag) != 0 {
+			t.Fatalf("GetFilteredIDs(t-stale) len = %d, want 0", len(staleTag))
+		}
+
+		created, err := m.New(newTestStruct("u-new", "c-new", "g-new", "after-bulk"))
+		if err != nil {
+			t.Fatalf("New() after bulk snapshot failed: %v", err)
+		}
+
+		if created.ID != "00000016" {
+			t.Fatalf("New().ID = %q, want %q", created.ID, "00000016")
+		}
+	})
+
+	t.Run("encrypted encoder and struct tag relationships", func(t *testing.T) {
+		enc, err := NewEncryptedJSONEncoder("0123456789abcdef")
+		if err != nil {
+			t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
+		}
+
+		var buf bytes.Buffer
+		ew := enkodo.NewWriter(&buf)
+		for i := 0; i < 150; i++ {
+			id := fmt.Sprintf("%08d", i)
+			entry := &bulkTagEntry{
+				Owner: fmt.Sprintf("owner-%d", i%5),
+				Tags:  []string{"all", fmt.Sprintf("bucket-%d", i%3)},
+				Value: fmt.Sprintf("secret-%d", i),
+			}
+			entry.SetID(id)
+
+			var valBytes []byte
+			if valBytes, err = enc.Marshal(entry); err != nil {
+				t.Fatalf("enc.Marshal(%q) failed: %v", id, err)
+			}
+
+			block := encodeTestAction(t, action.Action{
+				Type:  action.TypeWrite,
+				Key:   []byte(id),
+				Value: valBytes,
+			})
+			if err = ew.Encode(block); err != nil {
+				t.Fatalf("Encode(%q) failed: %v", id, err)
+			}
+		}
+
+		bulk := &mockBulkBackend{}
+		opts := MakeOpts("bulk-enc-tags", t.TempDir())
+		opts.Encoder = enc
+		opts.Initializer = &mockBulkBackendInitializer{inner: kura.New(), bulk: bulk}
+
+		m, err := New[*bulkTagEntry](opts)
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+		t.Cleanup(func() {
+			_ = m.Close()
+		})
+
+		if err = m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(buf.Bytes()))); err != nil {
+			t.Fatalf("onImport(TypeSnapshot encrypted) failed: %v", err)
+		}
+
+		if got := bulk.bulkCalls.Load(); got != 1 {
+			t.Fatalf("BulkReplace calls = %d, want 1", got)
+		}
+
+		owner0, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("owners", "owner-0")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(owner-0) failed: %v", err)
+		}
+
+		if len(owner0) != 30 {
+			t.Fatalf("GetFilteredIDs(owner-0) len = %d, want 30", len(owner0))
+		}
+
+		gotEntry, err := m.Get("00000149")
+		if err != nil {
+			t.Fatalf("Get(00000149) failed: %v", err)
+		}
+
+		if gotEntry.Value != "secret-149" {
+			t.Fatalf("Get(00000149).Value = %q, want %q", gotEntry.Value, "secret-149")
+		}
+
+		created, err := m.New(&bulkTagEntry{Owner: "owner-new", Value: "after"})
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+
+		if created.ID != "00000150" {
+			t.Fatalf("New().ID = %q, want %q", created.ID, "00000150")
+		}
+	})
+
+	t.Run("empty snapshot purges stale data and resets CurrentIndex", func(t *testing.T) {
+		var (
+			bulk        = &mockBulkBackend{}
+			importCalls int
+		)
+
+		opts := MakeOpts("bulk-empty", t.TempDir())
+		opts.Initializer = &mockBulkBackendInitializer{inner: kura.New(), bulk: bulk}
+		opts.OnImport = func(kiroku.Type, *action.Reader) {
+			importCalls++
+		}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+		if _, err := m.New(newTestStruct("u1", "c1", "g1", "before")); err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+
+		beforeTxns := bulk.writeTxns.Load()
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(nil))); err != nil {
+			t.Fatalf("onImport(empty TypeSnapshot) failed: %v", err)
+		}
+
+		if got := bulk.bulkCalls.Load(); got != 1 {
+			t.Fatalf("BulkReplace calls = %d, want 1", got)
+		}
+
+		if gotTxns := bulk.writeTxns.Load() - beforeTxns; gotTxns != 0 {
+			t.Fatalf("chunked write transactions = %d, want 0", gotTxns)
+		}
+
+		if importCalls != 1 {
+			t.Fatalf("OnImport called %d times, want 1", importCalls)
+		}
+
+		if exists, err := m.Exists("00000000"); err != nil || exists {
+			t.Fatalf("Exists(00000000) = (%v, %v), want (false, nil)", exists, err)
+		}
+
+		created, err := m.New(newTestStruct("u2", "c2", "g2", "after"))
+		if err != nil {
+			t.Fatalf("New() after empty bulk snapshot failed: %v", err)
+		}
+
+		if created.ID != "00000000" {
+			t.Fatalf("New().ID = %q, want %q", created.ID, "00000000")
+		}
+	})
+
+	t.Run("snapshot with TypeDelete falls back cleanly to chunked path", func(t *testing.T) {
+		var (
+			bulk        = &mockBulkBackend{}
+			importCalls int
+		)
+
+		opts := MakeOpts("bulk-fallback-delete", t.TempDir())
+		opts.Initializer = &mockBulkBackendInitializer{inner: kura.New(), bulk: bulk}
+		opts.OnImport = func(kiroku.Type, *action.Reader) {
+			importCalls++
+		}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+		if _, err := m.Put("stale", newTestStruct("u-stale", "c", "g", "stale")); err != nil {
+			t.Fatalf("Put(stale) failed: %v", err)
+		}
+
+		var (
+			enc = &JSONEncoder{}
+			buf bytes.Buffer
+			ew  = enkodo.NewWriter(&buf)
+		)
+
+		writeEntry := func(id string, v *testStruct) {
+			v.SetID(id)
+			bs, err := enc.Marshal(v)
+			if err != nil {
+				t.Fatalf("Marshal(%q) failed: %v", id, err)
+			}
+
+			block := encodeTestAction(t, action.Action{
+				Type:  action.TypeWrite,
+				Key:   []byte(id),
+				Value: bs,
+			})
+			if err = ew.Encode(block); err != nil {
+				t.Fatalf("Encode(%q) failed: %v", id, err)
+			}
+		}
+
+		writeEntry("00000000", newTestStruct("u-keep", "c0", "g0", "keep-0"))
+		writeEntry("00000001", newTestStruct("u-drop", "c1", "g1", "drop-1"))
+		writeEntry("00000005", newTestStruct("u-keep", "c5", "g5", "keep-5"))
+
+		delBlock := encodeTestAction(t, action.Action{
+			Type: action.TypeDelete,
+			Key:  []byte("00000001"),
+		})
+		if err := ew.Encode(delBlock); err != nil {
+			t.Fatalf("Encode(delete) failed: %v", err)
+		}
+
+		beforeTxns := bulk.writeTxns.Load()
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(buf.Bytes()))); err != nil {
+			t.Fatalf("onImport(TypeSnapshot with delete) failed: %v", err)
+		}
+
+		if got := bulk.bulkCalls.Load(); got != 1 {
+			t.Fatalf("BulkReplace calls = %d, want 1", got)
+		}
+
+		if gotTxns := bulk.writeTxns.Load() - beforeTxns; gotTxns == 0 {
+			t.Fatal("expected fallback chunked write transactions > 0")
+		}
+
+		if importCalls != 1 {
+			t.Fatalf("OnImport called %d times, want 1", importCalls)
+		}
+
+		if exists, err := m.Exists("stale"); err != nil || exists {
+			t.Fatalf("Exists(stale) = (%v, %v), want (false, nil)", exists, err)
+		}
+
+		if exists, err := m.Exists("00000001"); err != nil || exists {
+			t.Fatalf("Exists(00000001) = (%v, %v), want (false, nil)", exists, err)
+		}
+
+		dropped, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("users", "u-drop")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(u-drop) failed: %v", err)
+		}
+
+		if len(dropped) != 0 {
+			t.Fatalf("GetFilteredIDs(u-drop) len = %d, want 0", len(dropped))
+		}
+
+		kept, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("users", "u-keep")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(u-keep) failed: %v", err)
+		}
+
+		if len(kept) != 2 {
+			t.Fatalf("GetFilteredIDs(u-keep) len = %d, want 2", len(kept))
+		}
+
+		created, err := m.New(newTestStruct("u-new", "c-new", "g-new", "after-fallback"))
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+
+		if created.ID != "00000006" {
+			t.Fatalf("New().ID = %q, want %q", created.ID, "00000006")
+		}
+	})
+
+	t.Run("error paths propagate cleanly without goroutine leaks", func(t *testing.T) {
+		var (
+			bulk        = &mockBulkBackend{}
+			importCalls int
+		)
+
+		opts := MakeOpts("bulk-errors", t.TempDir())
+		opts.Initializer = &mockBulkBackendInitializer{inner: kura.New(), bulk: bulk}
+		opts.OnImport = func(kiroku.Type, *action.Reader) {
+			importCalls++
+		}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+		if _, err := m.Put("existing", newTestStruct("u-exist", "c", "g", "keep-me")); err != nil {
+			t.Fatalf("Put(existing) failed: %v", err)
+		}
+
+		baselineGoroutines := runtime.NumGoroutine()
+
+		// 1. Seek error.
+		seekErr := errors.New("bulk seek boom")
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(&errReadSeeker{seekErr: seekErr})); !errors.Is(err, seekErr) {
+			t.Fatalf("onImport(seek err) = %v, want %v", err, seekErr)
+		}
+
+		// 2. Corrupt kiroku block frame (truncated length-prefixed payload).
+		truncated := []byte{0xff, 0xff, 0xff}
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(truncated))); err == nil || !strings.Contains(err.Error(), "error decoding block") {
+			t.Fatalf("onImport(truncated block) = %v, want decode block error", err)
+		}
+
+		// 3. Corrupt action bytes inside a valid kiroku block.
+		var badActionBuf bytes.Buffer
+		if err := enkodo.NewWriter(&badActionBuf).Encode(kiroku.Block([]byte{0xff, 0xff})); err != nil {
+			t.Fatalf("Encode(bad action block) failed: %v", err)
+		}
+
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(badActionBuf.Bytes()))); err == nil || !strings.Contains(err.Error(), "error decoding action") {
+			t.Fatalf("onImport(corrupt action) = %v, want decode action error", err)
+		}
+
+		// 4. Corrupt JSON entry payload.
+		var badJSONBuf bytes.Buffer
+		badJSONAction := encodeTestAction(t, action.Action{
+			Type:  action.TypeWrite,
+			Key:   []byte("k1"),
+			Value: []byte("{bad-json"),
+		})
+		if err := enkodo.NewWriter(&badJSONBuf).Encode(badJSONAction); err != nil {
+			t.Fatalf("Encode(badJSONAction) failed: %v", err)
+		}
+
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(badJSONBuf.Bytes()))); err == nil || !strings.Contains(err.Error(), "error getting new value from bytes") {
+			t.Fatalf("onImport(corrupt JSON) = %v, want unmarshal error", err)
+		}
+
+		// 5. Empty key error.
+		var emptyKeyBuf bytes.Buffer
+		emptyKeyAction := encodeTestAction(t, action.Action{
+			Type:  action.TypeWrite,
+			Key:   nil,
+			Value: []byte(`{"value":"empty-key"}`),
+		})
+		if err := enkodo.NewWriter(&emptyKeyBuf).Encode(emptyKeyAction); err != nil {
+			t.Fatalf("Encode(emptyKeyAction) failed: %v", err)
+		}
+
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(emptyKeyBuf.Bytes()))); !errors.Is(err, ErrEmptyEntryID) {
+			t.Fatalf("onImport(empty key) = %v, want ErrEmptyEntryID", err)
+		}
+
+		// 6. BulkReplace write error mid-stream (multi-batch) rolls back and preserves existing DB.
+		many := make([]testSnapshotEntry, 200)
+		for i := range many {
+			many[i] = testSnapshotEntry{
+				id:  fmt.Sprintf("%08d", i),
+				val: newTestStruct(fmt.Sprintf("u-%d", i%10), fmt.Sprintf("c-%d", i), "g", fmt.Sprintf("v-%d", i)),
+			}
+		}
+
+		manyBytes := buildSnapshotBytes(t, many)
+		putErr := errors.New("bulk write disk full")
+		bulk.failPutAfter = 10
+		bulk.failPutErr = putErr
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(manyBytes))); !errors.Is(err, putErr) {
+			t.Fatalf("onImport(mid-stream put err) = %v, want %v", err, putErr)
+		}
+
+		bulk.failPutAfter = 0
+		bulk.failPutErr = nil
+
+		// 7. BulkReplace top-level error.
+		topErr := errors.New("bulk replace unavailable")
+		bulk.failBulkErr = topErr
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(manyBytes))); !errors.Is(err, topErr) {
+			t.Fatalf("onImport(top-level bulk err) = %v, want %v", err, topErr)
+		}
+
+		bulk.failBulkErr = nil
+
+		if importCalls != 0 {
+			t.Fatalf("OnImport called %d times across failed imports, want 0", importCalls)
+		}
+
+		// Existing entry must still be intact after all failed BulkReplace attempts.
+		got, err := m.Get("existing")
+		if err != nil || got.Value != "keep-me" {
+			t.Fatalf("Get(existing) = (%+v, %v), want value %q", got, err, "keep-me")
+		}
+
+		// Allow runtime scheduler to settle and verify no goroutines leaked.
+		runtime.Gosched()
+		deadline := time.Now().Add(time.Second)
+		for runtime.NumGoroutine() > baselineGoroutines && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		if gotGoroutines := runtime.NumGoroutine(); gotGoroutines > baselineGoroutines {
+			t.Fatalf("goroutine count = %d, want <= baseline %d (possible leak)", gotGoroutines, baselineGoroutines)
+		}
+
+		// 8. Closed DB returns ErrIsClosed.
+		if err = m.Close(); err != nil {
+			t.Fatalf("Close() failed: %v", err)
+		}
+
+		if err = m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(nil))); !errors.Is(err, ErrIsClosed) {
+			t.Fatalf("onImport(closed) = %v, want ErrIsClosed", err)
+		}
+	})
+
+	t.Run("high-count parallel snapshot", func(t *testing.T) {
+		const numNumeric = 600
+		entries := make([]testSnapshotEntry, 0, numNumeric+2)
+		for i := 0; i < numNumeric; i++ {
+			entries = append(entries, testSnapshotEntry{
+				id: fmt.Sprintf("%08d", i),
+				val: newTestStruct(
+					fmt.Sprintf("user-%d", i%12),
+					fmt.Sprintf("contact-%d", i%25),
+					fmt.Sprintf("group-%d", i%6),
+					fmt.Sprintf("value-%d", i),
+					"tag-all",
+					fmt.Sprintf("tag-%d", i%4),
+				),
+			})
+		}
+
+		entries = append(entries,
+			testSnapshotEntry{id: "custom-alpha", val: newTestStruct("user-custom", "c-a", "g-a", "alpha", "tag-all")},
+			testSnapshotEntry{id: "custom-beta", val: newTestStruct("user-custom", "c-b", "g-b", "beta", "tag-all")},
+		)
+
+		bulk := &mockBulkBackend{}
+		opts := MakeOpts("bulk-parallel", t.TempDir())
+		opts.Initializer = &mockBulkBackendInitializer{inner: kura.New(), bulk: bulk}
+
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+		snapshotBytes := buildSnapshotBytes(t, entries)
+		if err := m.onImport(kiroku.TypeSnapshot, kiroku.NewReader(bytes.NewReader(snapshotBytes))); err != nil {
+			t.Fatalf("onImport(high-count TypeSnapshot) failed: %v", err)
+		}
+
+		if got := bulk.bulkCalls.Load(); got != 1 {
+			t.Fatalf("BulkReplace calls = %d, want 1", got)
+		}
+
+		allIDs, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("tags", "tag-all")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(tag-all) failed: %v", err)
+		}
+
+		if len(allIDs) != numNumeric+2 {
+			t.Fatalf("GetFilteredIDs(tag-all) len = %d, want %d", len(allIDs), numNumeric+2)
+		}
+
+		user0, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("users", "user-0")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(user-0) failed: %v", err)
+		}
+
+		if len(user0) != numNumeric/12 {
+			t.Fatalf("GetFilteredIDs(user-0) len = %d, want %d", len(user0), numNumeric/12)
+		}
+
+		tag3, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("tags", "tag-3")))
+		if err != nil {
+			t.Fatalf("GetFilteredIDs(tag-3) failed: %v", err)
+		}
+
+		if len(tag3) != numNumeric/4 {
+			t.Fatalf("GetFilteredIDs(tag-3) len = %d, want %d", len(tag3), numNumeric/4)
+		}
+
+		gotCustom, err := m.Get("custom-beta")
+		if err != nil {
+			t.Fatalf("Get(custom-beta) failed: %v", err)
+		}
+
+		if gotCustom.Value != "beta" {
+			t.Fatalf("Get(custom-beta).Value = %q, want %q", gotCustom.Value, "beta")
+		}
+
+		created, err := m.New(newTestStruct("u-next", "c-next", "g-next", "next"))
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+
+		if created.ID != "00000600" {
+			t.Fatalf("New().ID = %q, want %q", created.ID, "00000600")
+		}
+	})
 }
