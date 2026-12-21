@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -331,4 +332,44 @@ func appendRelationshipSlice(dst Relationships, slot int, fv reflect.Value) {
 
 		dst[slot] = append(dst[slot], id)
 	}
+}
+
+func snapshotBulkWorkers() (workers int) {
+	return min(runtime.GOMAXPROCS(0), snapshotBulkMaxWorkers)
+}
+
+func writeBulkBatch(
+	entriesBkt backend.Bucket,
+	relBuckets []backend.Bucket,
+	entries []bulkDecodedEntry,
+	meta *metadata,
+) (err error) {
+	for _, entry := range entries {
+		if entry.hasIndex && entry.index >= meta.CurrentIndex {
+			meta.CurrentIndex = entry.index + 1
+		}
+
+		if err = entriesBkt.Put(entry.key, entry.value); err != nil {
+			return fmt.Errorf("put entry <%s>: %w", string(entry.key), err)
+		}
+
+		for i, rel := range entry.rels {
+			for _, relID := range rel {
+				if len(relID) == 0 {
+					continue
+				}
+
+				var bkt backend.Bucket
+				if bkt, err = relBuckets[i].GetOrCreateBucket([]byte(relID)); err != nil {
+					return fmt.Errorf("error getting bucket for relationship ID <%s>: %w", relID, err)
+				}
+
+				if err = bkt.Put(entry.key, nil); err != nil {
+					return fmt.Errorf("put relationship <%s> for entry <%s>: %w", relID, string(entry.key), err)
+				}
+			}
+		}
+	}
+
+	return nil
 }
