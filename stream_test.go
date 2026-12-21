@@ -646,3 +646,58 @@ func Test_Stream_Fallback(t *testing.T) {
 		}
 	})
 }
+
+func Test_Stream_And_Transaction_ErrorPaths(t *testing.T) {
+	opts := MakeOpts("stream-txn-errors", t.TempDir())
+	m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// 1. Cancelled context in get, getBytes, and streamEntry.
+	canceledTxn := makeTransaction(canceledCtx, m, &mockBackendTxn{}, nil)
+	if _, err := canceledTxn.get([]byte("k1")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("get(canceled) err = %v, want context.Canceled", err)
+	}
+
+	if _, err := canceledTxn.getBytes([]byte("k1")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("getBytes(canceled) err = %v, want context.Canceled", err)
+	}
+
+	in := makeTestStruct("u1", "c1", "g1", "v1")
+	if err := canceledTxn.streamEntry(newStreamMockBucket(), &JSONEncoder{}, []byte("k1"), &in); !errors.Is(err, context.Canceled) {
+		t.Fatalf("streamEntry(canceled) err = %v, want context.Canceled", err)
+	}
+
+	// 2. getEntryFromBytes unmarshal error on non-streaming bucket.
+	badBkt := &mockBackendBucket{
+		data: map[string][]byte{"bad": []byte("{bad-json")},
+	}
+	nonStreamTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
+		buckets: map[string]backend.Bucket{string(entriesBktKey): badBkt},
+	}, nil)
+	if _, err := nonStreamTxn.get([]byte("bad")); err == nil || errors.Is(err, ErrEntryNotFound) {
+		t.Fatalf("getEntryFromBytes(bad json) err = %v, want unmarshal error", err)
+	}
+
+	// 3. edit getEntriesBucket error (missing entries bucket) and streaming updateRelationships error.
+	noEntriesTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
+		buckets: map[string]backend.Bucket{},
+	}, nil)
+	if _, err := noEntriesTxn.edit([]byte("k1"), func(_ *testStruct) (*testStruct, error) {
+		return &in, nil
+	}, true); !errors.Is(err, ErrNotInitialized) {
+		t.Fatalf("edit(missing entries bucket) err = %v, want ErrNotInitialized", err)
+	}
+
+	relErrTxn := makeTransaction(context.Background(), m, &mockBackendTxn{
+		buckets: map[string]backend.Bucket{
+			string(entriesBktKey): newStreamMockBucket(),
+		},
+	}, nil)
+	if _, err := relErrTxn.edit([]byte("k1"), func(_ *testStruct) (*testStruct, error) {
+		return &in, nil
+	}, true); err == nil || !errors.Is(err, ErrNotInitialized) {
+		t.Fatalf("edit(streaming rel error) err = %v, want ErrNotInitialized", err)
+	}
+}
