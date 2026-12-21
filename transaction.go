@@ -725,8 +725,7 @@ func (t *Transaction[T]) processBlock(b kiroku.Block) (err error) {
 			getErr error
 		)
 
-		val, getErr = t.get(a.Key)
-		if getErr != nil && !errors.Is(getErr, ErrEntryNotFound) {
+		if val, getErr = t.get(a.Key); getErr != nil && !errors.Is(getErr, ErrEntryNotFound) {
 			return fmt.Errorf("processBlock(): error getting entry <%s>: %w", string(a.Key), getErr)
 		}
 
@@ -765,22 +764,22 @@ func (t *Transaction[T]) Exists(entryID string) (exists bool, err error) {
 	return t.exists([]byte(entryID))
 }
 
-// Get will attempt to get an entry by ID
+// Get returns the entry for entryID.
 func (t *Transaction[T]) Get(entryID string) (val T, err error) {
 	return t.get([]byte(entryID))
 }
 
-// GetFiltered will attempt to get all entries associated with a set of given filters
+// GetFiltered returns entries matching o and a continuation token.
 func (t *Transaction[T]) GetFiltered(o *FilteringOpts) (es []T, lastID string, err error) {
 	return t.getFiltered(o)
 }
 
-// GetFilteredIDs will attempt to get all IDs associated with a set of given filters
+// GetFilteredIDs returns entry IDs matching o and a continuation token.
 func (t *Transaction[T]) GetFilteredIDs(o *FilteringOpts) (ids []string, lastID string, err error) {
 	return t.getFilteredIDs(o)
 }
 
-// AppendFiltered will attempt to append all entries associated with a set of given filters
+// AppendFiltered appends entries matching o to in and returns a continuation token.
 func (t *Transaction[T]) AppendFiltered(in []T, o *FilteringOpts) (out []T, lastID string, err error) {
 	return t.appendFiltered(in, o)
 }
@@ -802,17 +801,17 @@ func (t *Transaction[T]) GetLast(o *FilteringOpts) (val T, err error) {
 	return t.getLast(o)
 }
 
-// IDCursor will return an ID iterating cursor
+// IDCursor returns an entry-ID cursor for fs.
 func (t *Transaction[T]) IDCursor(fs ...Filter) (c IDCursor, err error) {
 	return t.idCursor(fs)
 }
 
-// Cursor will return an iterating cursor
+// Cursor returns a value cursor for fs.
 func (t *Transaction[T]) Cursor(fs ...Filter) (c Cursor[T], err error) {
 	return t.cursor(fs)
 }
 
-// ForEach will iterate through entries
+// ForEach iterates through entries matching o.
 func (t *Transaction[T]) ForEach(fn ForEachFn[T], o *FilteringOpts) (err error) {
 	if o == nil {
 		o = defaultFilteringOpts
@@ -839,7 +838,7 @@ func (t *Transaction[T]) ForEach(fn ForEachFn[T], o *FilteringOpts) (err error) 
 	return err
 }
 
-// ForEachID will iterate through entry IDs
+// ForEachID iterates through entry IDs matching o.
 func (t *Transaction[T]) ForEachID(fn ForEachIDFn, o *FilteringOpts) (err error) {
 	if o == nil {
 		o = defaultFilteringOpts
@@ -851,6 +850,7 @@ func (t *Transaction[T]) ForEachID(fn ForEachIDFn, o *FilteringOpts) (err error)
 	}
 
 	iterator := getIDIteratorFunc(c, o.Reverse)
+
 	var entryID string
 	for entryID, err = getFirstID(c, o.LastID, o.Reverse); err == nil; entryID, err = iterator() {
 		if err = fn(entryID); err != nil {
@@ -882,5 +882,5 @@ func (t *Transaction[T]) Delete(entryID string) (deleted T, err error) {
 	return t.delete([]byte(entryID))
 }
 
-// TransactionFn represents a transaction function
+// TransactionFn represents a transaction callback function.
 type TransactionFn[T Value] func(*Transaction[T]) error

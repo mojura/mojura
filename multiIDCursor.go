@@ -103,7 +103,6 @@ func (c *multiIDCursor[T]) nextUntilMatch(entryID []byte) (matchEntryID []byte, 
 			return nil, err
 		case isMatch:
 			return entryID, nil
-
 		default:
 			entryID, err = c.primary.Next()
 		}
@@ -121,7 +120,6 @@ func (c *multiIDCursor[T]) prevUntilMatch(entryID []byte) (matchEntryID []byte, 
 			return nil, err
 		case isMatch:
 			return entryID, nil
-
 		default:
 			entryID, err = c.primary.Prev()
 		}
@@ -182,7 +180,7 @@ func (c *multiIDCursor[T]) last() (entryID []byte, err error) {
 	return c.prevUntilMatch(entryID)
 }
 
-// Seek will seek the provided ID and move forward until match
+// Seek seeks to seekID and moves forward until a match is found.
 func (c *multiIDCursor[T]) Seek(seekID string) (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -196,7 +194,7 @@ func (c *multiIDCursor[T]) Seek(seekID string) (entryID string, err error) {
 	return string(eID), nil
 }
 
-// SeekReverse will seek the provided ID and move reverse until match
+// SeekReverse seeks to seekID and moves in reverse until a match is found.
 func (c *multiIDCursor[T]) SeekReverse(seekID string) (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -210,7 +208,7 @@ func (c *multiIDCursor[T]) SeekReverse(seekID string) (entryID string, err error
 	return string(eID), nil
 }
 
-// First will return the first entry
+// First returns the first matching entry ID.
 func (c *multiIDCursor[T]) First() (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -224,7 +222,7 @@ func (c *multiIDCursor[T]) First() (entryID string, err error) {
 	return string(eID), nil
 }
 
-// Last will return the last entry
+// Last returns the last matching entry ID.
 func (c *multiIDCursor[T]) Last() (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -238,7 +236,7 @@ func (c *multiIDCursor[T]) Last() (entryID string, err error) {
 	return string(eID), nil
 }
 
-// Next will return the next entry
+// Next returns the next matching entry ID.
 func (c *multiIDCursor[T]) Next() (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -252,7 +250,7 @@ func (c *multiIDCursor[T]) Next() (entryID string, err error) {
 	return string(eID), nil
 }
 
-// Prev will return the previous entry
+// Prev returns the previous matching entry ID.
 func (c *multiIDCursor[T]) Prev() (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -266,7 +264,7 @@ func (c *multiIDCursor[T]) Prev() (entryID string, err error) {
 	return string(eID), nil
 }
 
-// HasForward will determine if an entry exists in a forward direction
+// HasForward reports whether entryID matches all filters when scanning forward.
 func (c *multiIDCursor[T]) HasForward(entryID string) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err
@@ -285,7 +283,7 @@ func (c *multiIDCursor[T]) HasForward(entryID string) (ok bool, err error) {
 	return true, nil
 }
 
-// HasReverse will determine if an entry exists in a reverse direction
+// HasReverse reports whether entryID matches all filters when scanning in reverse.
 func (c *multiIDCursor[T]) HasReverse(entryID string) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err

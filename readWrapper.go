@@ -20,7 +20,7 @@ func (r *ReadWrapper[T]) Exists(entryID string) (exists bool, err error) {
 	return r.m.Exists(entryID)
 }
 
-// Get will attempt to get an entry by ID
+// Get returns the entry for entryID.
 func (r *ReadWrapper[T]) Get(entryID string) (val T, err error) {
 	if r == nil || r.m == nil {
 		return val, ErrIsClosed
@@ -29,7 +29,7 @@ func (r *ReadWrapper[T]) Get(entryID string) (val T, err error) {
 	return r.m.Get(entryID)
 }
 
-// GetFiltered will attempt to get the filtered entries
+// GetFiltered returns entries matching o and a continuation token.
 func (r *ReadWrapper[T]) GetFiltered(o *FilteringOpts) (filtered []T, lastID string, err error) {
 	if r == nil || r.m == nil {
 		return nil, "", ErrIsClosed
@@ -38,7 +38,7 @@ func (r *ReadWrapper[T]) GetFiltered(o *FilteringOpts) (filtered []T, lastID str
 	return r.m.GetFiltered(o)
 }
 
-// GetFilteredIDs will attempt to get the filtered entry IDs
+// GetFilteredIDs returns entry IDs matching o and a continuation token.
 func (r *ReadWrapper[T]) GetFilteredIDs(o *FilteringOpts) (filtered []string, lastID string, err error) {
 	if r == nil || r.m == nil {
 		return nil, "", ErrIsClosed
@@ -47,7 +47,7 @@ func (r *ReadWrapper[T]) GetFilteredIDs(o *FilteringOpts) (filtered []string, la
 	return r.m.GetFilteredIDs(o)
 }
 
-// AppendFiltered will attempt to append all entries associated with a set of given filters
+// AppendFiltered appends entries matching o to in and returns a continuation token.
 func (r *ReadWrapper[T]) AppendFiltered(in []T, o *FilteringOpts) (filtered []T, lastID string, err error) {
 	if r == nil || r.m == nil {
 		return nil, "", ErrIsClosed
@@ -56,7 +56,7 @@ func (r *ReadWrapper[T]) AppendFiltered(in []T, o *FilteringOpts) (filtered []T,
 	return r.m.AppendFiltered(in, o)
 }
 
-// AppendFilteredIDs will attempt to append all entry IDs associated with a set of given filters
+// AppendFilteredIDs appends entry IDs matching o to in and returns a continuation token.
 func (r *ReadWrapper[T]) AppendFilteredIDs(in []string, o *FilteringOpts) (filtered []string, lastID string, err error) {
 	if r == nil || r.m == nil {
 		return nil, "", ErrIsClosed
@@ -85,7 +85,7 @@ func (r *ReadWrapper[T]) GetLast(o *FilteringOpts) (val T, err error) {
 	return r.m.GetLast(o)
 }
 
-// ForEach will iterate through each of the entries
+// ForEach iterates through entries matching o.
 func (r *ReadWrapper[T]) ForEach(fn ForEachFn[T], o *FilteringOpts) (err error) {
 	if r == nil || r.m == nil {
 		return ErrIsClosed
@@ -94,7 +94,7 @@ func (r *ReadWrapper[T]) ForEach(fn ForEachFn[T], o *FilteringOpts) (err error) 
 	return r.m.ForEach(fn, o)
 }
 
-// ForEachID will iterate through each of the entry IDs
+// ForEachID iterates through entry IDs matching o.
 func (r *ReadWrapper[T]) ForEachID(fn ForEachIDFn, o *FilteringOpts) (err error) {
 	if r == nil || r.m == nil {
 		return ErrIsClosed

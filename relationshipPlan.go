@@ -65,8 +65,7 @@ func (p *relationshipPlan) collectFields(typ reflect.Type, path []int, namePrefi
 		sf := typ.Field(i)
 		fieldName := joinFieldName(namePrefix, sf.Name)
 
-		tag, hasTag := sf.Tag.Lookup(relationshipTagKey)
-		if hasTag {
+		if tag, hasTag := sf.Tag.Lookup(relationshipTagKey); hasTag {
 			if !sf.IsExported() {
 				return fmt.Errorf("field %s: %w", fieldName, ErrUnexportedRelationshipField)
 			}

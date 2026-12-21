@@ -1,47 +1,45 @@
 package mojura
 
-var (
-	nopC filterCursor = &nopCursor{}
-)
+var nopC filterCursor = &nopCursor{}
 
 type nopCursor struct{}
 
-// SeekForward will seek the provided ID
+// SeekForward returns Break.
 func (c *nopCursor) SeekForward(relationshipID, seekID []byte) (entryID []byte, err error) {
 	return c.seek(seekID)
 }
 
-// SeekReverse will seek the provided ID
+// SeekReverse returns Break.
 func (c *nopCursor) SeekReverse(relationshipID, seekID []byte) (entryID []byte, err error) {
 	return c.seek(seekID)
 }
 
-// First will return the first entry
+// First returns Break.
 func (c *nopCursor) First() (entryID []byte, err error) {
 	return nil, Break
 }
 
-// Last will return the last entry
+// Last returns Break.
 func (c *nopCursor) Last() (entryID []byte, err error) {
 	return nil, Break
 }
 
-// Next will return the next entry
+// Next returns Break.
 func (c *nopCursor) Next() (entryID []byte, err error) {
 	return nil, Break
 }
 
-// Prev will return the previous entry
+// Prev returns Break.
 func (c *nopCursor) Prev() (entryID []byte, err error) {
 	return nil, Break
 }
 
-// HasForward will determine if an entry exists in a forward direction
+// HasForward reports false.
 func (c *nopCursor) HasForward(entryID []byte) (ok bool, err error) {
 	return false, nil
 }
 
-// HasReverse will determine if an entry exists in a reverse direction
+// HasReverse reports false.
 func (c *nopCursor) HasReverse(entryID []byte) (ok bool, err error) {
 	return false, nil
 }

@@ -11,7 +11,7 @@ type WriteWrapper[T Value] struct {
 	m *Mojura[T]
 }
 
-// New will insert a new entry with the given value and the associated relationships
+// New assigns the next generated ID and stores val and its relationship indexes.
 func (w *WriteWrapper[T]) New(val T) (created T, err error) {
 	if w == nil || w.m == nil {
 		return created, ErrIsClosed

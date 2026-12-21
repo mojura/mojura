@@ -7,9 +7,7 @@ import (
 	"github.com/mojura/mojura/filters"
 )
 
-var (
-	_ filterCursor = &matchCursor[*Entry]{}
-)
+var _ filterCursor = &matchCursor[*Entry]{}
 
 func newMatchCursor[T Value](txn *Transaction[T], f *filters.MatchFilter) (c filterCursor, err error) {
 	var parentBkt backend.Bucket
@@ -69,17 +67,17 @@ func (c *matchCursor[T]) getCurrentRelationshipID() (relationshipID string) {
 	return ""
 }
 
-// SeekForward will seek the provided ID
+// SeekForward seeks to seekID.
 func (c *matchCursor[T]) SeekForward(relationshipID, seekID []byte) (entryID []byte, err error) {
 	return c.seek(seekID)
 }
 
-// SeekReverse will seek the provided ID
+// SeekReverse seeks to seekID.
 func (c *matchCursor[T]) SeekReverse(relationshipID, seekID []byte) (entryID []byte, err error) {
 	return c.seek(seekID)
 }
 
-// First will return the first entry
+// First returns the first entry ID.
 func (c *matchCursor[T]) First() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -93,7 +91,7 @@ func (c *matchCursor[T]) First() (entryID []byte, err error) {
 	return entryID, nil
 }
 
-// Last will return the last entry
+// Last returns the last entry ID.
 func (c *matchCursor[T]) Last() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -107,7 +105,7 @@ func (c *matchCursor[T]) Last() (entryID []byte, err error) {
 	return entryID, nil
 }
 
-// Next will return the next entry
+// Next returns the next entry ID.
 func (c *matchCursor[T]) Next() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -121,7 +119,7 @@ func (c *matchCursor[T]) Next() (entryID []byte, err error) {
 	return entryID, nil
 }
 
-// Prev will return the previous entry
+// Prev returns the previous entry ID.
 func (c *matchCursor[T]) Prev() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -135,7 +133,7 @@ func (c *matchCursor[T]) Prev() (entryID []byte, err error) {
 	return entryID, nil
 }
 
-// HasForward will determine if an entry exists in a forward direction
+// HasForward reports whether entryID exists in the matched bucket.
 func (c *matchCursor[T]) HasForward(entryID []byte) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err
@@ -144,7 +142,7 @@ func (c *matchCursor[T]) HasForward(entryID []byte) (ok bool, err error) {
 	return c.has(entryID)
 }
 
-// HasReverse will determine if an entry exists in a reverse direction
+// HasReverse reports whether entryID exists in the matched bucket.
 func (c *matchCursor[T]) HasReverse(entryID []byte) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err

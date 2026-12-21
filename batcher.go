@@ -122,8 +122,7 @@ func (b *batcher[T]) retry(cs calls[T], err error) {
 		// Note: This is expected to pass
 		b.run(cs)
 	default:
-		var groupErr = fmt.Errorf("error occurred within batch, but not within this request: %w", err)
-		// Notify group
+		groupErr := fmt.Errorf("error occurred within batch, but not within this request: %w", err)
 		cs.notifyAll(groupErr)
 	}
 }
@@ -163,7 +162,7 @@ func (b *batcher[T]) Append(ctx context.Context, fn TransactionFn[T]) (errC chan
 	return errC
 }
 
-// Run triggers the current set of calls to be ran
+// Run executes the currently queued calls.
 func (b *batcher[T]) Run() {
 	b.mux.Lock()
 	cs := b.detachCalls()

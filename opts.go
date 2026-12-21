@@ -12,13 +12,13 @@ import (
 )
 
 const (
-	// DefaultMaxBatchCalls is the default maximum number of calls a batch will take
+	// DefaultMaxBatchCalls is the default maximum number of calls a batch will take.
 	DefaultMaxBatchCalls = 1024
-	// DefaultMaxBatchDuration is the default maximum duration a batch will take to collect calls
+	// DefaultMaxBatchDuration is the default maximum duration a batch will take to collect calls.
 	DefaultMaxBatchDuration = time.Millisecond * 10
 	// DefaultRetryBatchFail is the default retry setting applied by MakeOpts.
 	DefaultRetryBatchFail = true
-	// DefaultIndexLength is the default index length
+	// DefaultIndexLength is the default index length.
 	DefaultIndexLength = 8
 )
 

@@ -111,6 +111,7 @@ func (c *contextContainer) waitForClose(ctx context.Context, cancel chan struct{
 			c.closeDone()
 			c.cancel = nil
 		}
+
 		c.mux.Unlock()
 	case <-cancel:
 	}

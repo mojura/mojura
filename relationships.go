@@ -15,7 +15,7 @@ func (r *Relationships) Append(relationshipIDs ...string) {
 // Relationship contains the indexed IDs for one relationship key.
 type Relationship []string
 
-// Has will note if a relationship has a particular relationship ID
+// Has reports whether r contains relationshipID.
 func (r Relationship) Has(relationshipID string) (has bool) {
 	for _, id := range r {
 		if id == relationshipID {
