@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/mojura/backend"
 	"github.com/mojura/enkodo"
@@ -96,22 +95,38 @@ func (t *Transaction[T]) get(entryID []byte) (val T, err error) {
 		return val, err
 	}
 
-	if sr, ok := bkt.(streamReader); ok {
-		if se, ok := t.m.opts.Encoder.(StreamEncoder); ok {
-			if err = sr.Read(entryID, func(r io.ReadSeeker) (err error) {
-				return se.Decode(r, &val)
-			}); err != nil {
-				if errors.Is(err, os.ErrNotExist) {
-					return val, ErrEntryNotFound
-				}
-
-				return val, err
-			}
-
-			return val, nil
-		}
+	if sr, se, ok := t.streamReaderFor(bkt); ok {
+		return readStreamEntry[T](sr, se, entryID)
 	}
 
+	return t.getEntryFromBytes(bkt, entryID)
+}
+
+func (t *Transaction[T]) streamReaderFor(bkt backend.Bucket) (sr streamReader, se StreamEncoder, ok bool) {
+	if sr, ok = bkt.(streamReader); !ok {
+		return nil, nil, false
+	}
+
+	if se, ok = t.m.opts.Encoder.(StreamEncoder); !ok {
+		return nil, nil, false
+	}
+
+	return sr, se, true
+}
+
+func (t *Transaction[T]) streamWriterFor(bkt backend.Bucket) (sw streamWriter, se StreamEncoder, ok bool) {
+	if sw, ok = bkt.(streamWriter); !ok {
+		return nil, nil, false
+	}
+
+	if se, ok = t.m.opts.Encoder.(StreamEncoder); !ok {
+		return nil, nil, false
+	}
+
+	return sw, se, true
+}
+
+func (t *Transaction[T]) getEntryFromBytes(bkt backend.Bucket, entryID []byte) (val T, err error) {
 	var bs []byte
 	if bs = bkt.Get(entryID); len(bs) == 0 {
 		return val, ErrEntryNotFound
@@ -552,19 +567,17 @@ func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (u
 		return updated, err
 	}
 
-	if sw, ok := bkt.(streamWriter); ok {
-		if se, ok := t.m.opts.Encoder.(StreamEncoder); ok {
-			// Update relationships (if needed)
-			if err = t.updateRelationships(entryID, relationships, t.m.getRelationships(modified)); err != nil {
-				return updated, fmt.Errorf("error updating relationships: %w", err)
-			}
-
-			if err = t.streamEntry(sw, se, entryID, modified); err != nil {
-				return updated, err
-			}
-
-			return modified, nil
+	if sw, se, ok := t.streamWriterFor(bkt); ok {
+		// Update relationships (if needed)
+		if err = t.updateRelationships(entryID, relationships, t.m.getRelationships(modified)); err != nil {
+			return updated, fmt.Errorf("error updating relationships: %w", err)
 		}
+
+		if err = t.streamEntry(sw, se, entryID, modified); err != nil {
+			return updated, err
+		}
+
+		return modified, nil
 	}
 
 	var bs []byte
