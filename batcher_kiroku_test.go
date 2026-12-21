@@ -2823,4 +2823,106 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 			t.Fatalf("New().ID = %q, want %q", created.ID, "00000600")
 		}
 	})
+
+	t.Run("helper error paths", func(t *testing.T) {
+		opts := MakeOpts("bulk-helper-errors", t.TempDir())
+		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+		// 1. initBulkSnapshotBuckets errors on each bucket creation.
+		boom := errors.New("bucket create boom")
+		for _, failKey := range []string{"entries", "lookups", "meta", "relationships"} {
+			txn := &mockBackendTxn{
+				buckets:           map[string]backend.Bucket{},
+				getOrCreateErrors: map[string]error{failKey: boom},
+			}
+			if _, _, _, err := m.initBulkSnapshotBuckets(txn); !errors.Is(err, boom) {
+				t.Fatalf("initBulkSnapshotBuckets(fail %q) err = %v, want %v", failKey, err, boom)
+			}
+		}
+
+		// Relationship sub-bucket creation failure.
+		relFailBkt := &mockBackendBucket{
+			getOrCreateErrors: map[string]error{"users": boom},
+		}
+		txnRelFail := &mockBackendTxn{
+			buckets: map[string]backend.Bucket{
+				"entries":       &mockBackendBucket{},
+				"lookups":       &mockBackendBucket{},
+				"meta":          &mockBackendBucket{},
+				"relationships": relFailBkt,
+			},
+		}
+		if _, _, _, err := m.initBulkSnapshotBuckets(txnRelFail); !errors.Is(err, boom) {
+			t.Fatalf("initBulkSnapshotBuckets(rel sub-bucket fail) err = %v, want %v", err, boom)
+		}
+
+		// 2. populateBulkSnapshot propagates initBulkSnapshotBuckets error and metaBkt.Put error.
+		if _, err := m.populateBulkSnapshot(txnRelFail, bytes.NewReader(nil)); !errors.Is(err, boom) {
+			t.Fatalf("populateBulkSnapshot(init err) = %v, want %v", err, boom)
+		}
+
+		metaPutErr := errors.New("meta put boom")
+		relParent := &mockBackendBucket{
+			subBuckets: map[string]backend.Bucket{
+				"users":    &mockBackendBucket{},
+				"contacts": &mockBackendBucket{},
+				"groups":   &mockBackendBucket{},
+				"tags":     &mockBackendBucket{},
+			},
+		}
+		txnMetaFail := &mockBackendTxn{
+			buckets: map[string]backend.Bucket{
+				"entries":       &mockBackendBucket{},
+				"lookups":       &mockBackendBucket{},
+				"meta":          &mockBackendBucket{putErr: metaPutErr},
+				"relationships": relParent,
+			},
+		}
+		if _, err := m.populateBulkSnapshot(txnMetaFail, bytes.NewReader(nil)); !errors.Is(err, metaPutErr) {
+			t.Fatalf("populateBulkSnapshot(meta put err) = %v, want %v", err, metaPutErr)
+		}
+
+		// 3. writeBulkBatch relationship bucket GetOrCreateBucket and Put errors.
+		relCreateErr := errors.New("rel create boom")
+		relPutErr := errors.New("rel put boom")
+		entries := []bulkDecodedEntry{
+			{
+				key:   []byte("00000001"),
+				value: []byte(`{}`),
+				rels:  Relationships{{"", "u1"}},
+			},
+		}
+		var meta metadata
+		if err := writeBulkBatch(
+			&mockBackendBucket{},
+			[]backend.Bucket{&mockBackendBucket{getOrCreateErrors: map[string]error{"u1": relCreateErr}}},
+			entries,
+			&meta,
+		); !errors.Is(err, relCreateErr) {
+			t.Fatalf("writeBulkBatch(rel create err) = %v, want %v", err, relCreateErr)
+		}
+
+		if err := writeBulkBatch(
+			&mockBackendBucket{},
+			[]backend.Bucket{&mockBackendBucket{subBuckets: map[string]backend.Bucket{"u1": &mockBackendBucket{putErr: relPutErr}}}},
+			entries,
+			&meta,
+		); !errors.Is(err, relPutErr) {
+			t.Fatalf("writeBulkBatch(rel put err) = %v, want %v", err, relPutErr)
+		}
+
+		// 4. decodeBulkBatch returns ErrInvalidNumberOfRelationships when entry has more rels than configured.
+		origRels := m.relationships
+		m.relationships = m.relationships[:1]
+		goodBlock := encodeTestAction(t, action.Action{
+			Type:  action.TypeWrite,
+			Key:   []byte("00000001"),
+			Value: []byte(`{"id":"00000001","userID":"u1","contactID":"c1","groupID":"g1","value":"v1"}`),
+		})
+		res := m.decodeBulkBatch([]kiroku.Block{goodBlock})
+		m.relationships = origRels
+		if !errors.Is(res.err, ErrInvalidNumberOfRelationships) {
+			t.Fatalf("decodeBulkBatch(too many rels) err = %v, want ErrInvalidNumberOfRelationships", res.err)
+		}
+	})
 }

@@ -335,16 +335,7 @@ func appendRelationshipSlice(dst Relationships, slot int, fv reflect.Value) {
 }
 
 func snapshotBulkWorkers() (workers int) {
-	workers = runtime.GOMAXPROCS(0)
-	if workers < 1 {
-		return 1
-	}
-
-	if workers > snapshotBulkMaxWorkers {
-		return snapshotBulkMaxWorkers
-	}
-
-	return workers
+	return min(runtime.GOMAXPROCS(0), snapshotBulkMaxWorkers)
 }
 
 func writeBulkBatch(
