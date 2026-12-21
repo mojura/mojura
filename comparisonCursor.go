@@ -2,6 +2,7 @@ package mojura
 
 import (
 	"bytes"
+	"errors"
 
 	"github.com/mojura/backend"
 	"github.com/mojura/mojura/filters"
@@ -442,7 +443,7 @@ func (c *comparisonCursor[T]) hasReverse(entryID []byte) (ok bool, err error) {
 	}
 }
 
-// SeekForward will seek the provided ID in a forward direction
+// SeekForward seeks to relationshipID and seekID in the forward direction.
 func (c *comparisonCursor[T]) SeekForward(relationshipID, seekID []byte) (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -484,7 +485,7 @@ func (c *comparisonCursor[T]) SeekForward(relationshipID, seekID []byte) (entryI
 	return c.nextUntilMatch(entryID)
 }
 
-// SeekReverse will seek the provided ID in a reverse direction
+// SeekReverse seeks to relationshipID and seekID in the reverse direction.
 func (c *comparisonCursor[T]) SeekReverse(relationshipID, seekID []byte) (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -503,7 +504,7 @@ func (c *comparisonCursor[T]) SeekReverse(relationshipID, seekID []byte) (entryI
 	}
 
 	if err = c.setCursor(relationshipID); err != nil {
-		if err != Break {
+		if !errors.Is(err, Break) {
 			return nil, err
 		}
 
@@ -549,7 +550,7 @@ func (c *comparisonCursor[T]) SeekReverse(relationshipID, seekID []byte) (entryI
 	return c.prevUntilMatch(entryID)
 }
 
-// First will return the first entry
+// First returns the first matching entry ID.
 func (c *comparisonCursor[T]) First() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -562,7 +563,7 @@ func (c *comparisonCursor[T]) First() (entryID []byte, err error) {
 	return c.nextUntilMatch(entryID)
 }
 
-// Next will return the next entry
+// Next returns the next matching entry ID.
 func (c *comparisonCursor[T]) Next() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -575,7 +576,7 @@ func (c *comparisonCursor[T]) Next() (entryID []byte, err error) {
 	return c.nextUntilMatch(entryID)
 }
 
-// Prev will return the previous entry
+// Prev returns the previous matching entry ID.
 func (c *comparisonCursor[T]) Prev() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -588,7 +589,7 @@ func (c *comparisonCursor[T]) Prev() (entryID []byte, err error) {
 	return c.prevUntilMatch(entryID)
 }
 
-// Last will return the last entry
+// Last returns the last matching entry ID.
 func (c *comparisonCursor[T]) Last() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -601,26 +602,26 @@ func (c *comparisonCursor[T]) Last() (entryID []byte, err error) {
 	return c.prevUntilMatch(entryID)
 }
 
-// HasForward will determine if an entry exists in a forward direction
+// HasForward reports whether entryID matches when scanning forward.
 func (c *comparisonCursor[T]) HasForward(entryID []byte) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err
 	}
 
-	if ok, err = c.hasForward(entryID); err == Break {
+	if ok, err = c.hasForward(entryID); errors.Is(err, Break) {
 		err = nil
 	}
 
 	return ok, err
 }
 
-// HasReverse will determine if an entry exists in a reverse direction
+// HasReverse reports whether entryID matches when scanning in reverse.
 func (c *comparisonCursor[T]) HasReverse(entryID []byte) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err
 	}
 
-	if ok, err = c.hasReverse(entryID); err == Break {
+	if ok, err = c.hasReverse(entryID); errors.Is(err, Break) {
 		err = nil
 	}
 

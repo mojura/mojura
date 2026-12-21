@@ -89,7 +89,7 @@ func (c *baseIDCursor[T]) prev() (entryID []byte, err error) {
 	return entryID, nil
 }
 
-// Seek will seek the provided ID
+// Seek seeks to seekID.
 func (c *baseIDCursor[T]) Seek(seekID string) (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -103,12 +103,12 @@ func (c *baseIDCursor[T]) Seek(seekID string) (entryID string, err error) {
 	return string(eID), nil
 }
 
-// SeekReverse will seek the provided ID
+// SeekReverse seeks to seekID.
 func (c *baseIDCursor[T]) SeekReverse(seekID string) (entryID string, err error) {
 	return c.Seek(seekID)
 }
 
-// First will return the first entry
+// First returns the first entry ID.
 func (c *baseIDCursor[T]) First() (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -122,7 +122,7 @@ func (c *baseIDCursor[T]) First() (entryID string, err error) {
 	return string(eID), nil
 }
 
-// Last will return the last entry
+// Last returns the last entry ID.
 func (c *baseIDCursor[T]) Last() (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -136,7 +136,7 @@ func (c *baseIDCursor[T]) Last() (entryID string, err error) {
 	return string(eID), nil
 }
 
-// Next will return the next entry
+// Next returns the next entry ID.
 func (c *baseIDCursor[T]) Next() (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err
@@ -150,7 +150,7 @@ func (c *baseIDCursor[T]) Next() (entryID string, err error) {
 	return string(eID), nil
 }
 
-// Prev will return the previous entry
+// Prev returns the previous entry ID.
 func (c *baseIDCursor[T]) Prev() (entryID string, err error) {
 	if err = c.isDone(); err != nil {
 		return "", err

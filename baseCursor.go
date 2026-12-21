@@ -38,7 +38,7 @@ func (c *baseCursor[T]) getCurrentRelationshipID() (relationshipID string) {
 	return ""
 }
 
-// Seek will seek the provided ID
+// Seek seeks to seekID.
 func (c *baseCursor[T]) Seek(seekID string) (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -53,12 +53,12 @@ func (c *baseCursor[T]) Seek(seekID string) (val T, err error) {
 	return c.get(entryID, valueBytes)
 }
 
-// SeekReverse will seek the provided ID
+// SeekReverse seeks to seekID.
 func (c *baseCursor[T]) SeekReverse(seekID string) (val T, err error) {
 	return c.Seek(seekID)
 }
 
-// First will return the first entry
+// First returns the first entry.
 func (c *baseCursor[T]) First() (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -72,7 +72,7 @@ func (c *baseCursor[T]) First() (val T, err error) {
 	return c.get(k, v)
 }
 
-// Last will return the last entry
+// Last returns the last entry.
 func (c *baseCursor[T]) Last() (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -86,7 +86,7 @@ func (c *baseCursor[T]) Last() (val T, err error) {
 	return c.get(k, v)
 }
 
-// Next will return the next entry
+// Next returns the next entry.
 func (c *baseCursor[T]) Next() (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -100,7 +100,7 @@ func (c *baseCursor[T]) Next() (val T, err error) {
 	return c.get(k, v)
 }
 
-// Prev will return the previous entry
+// Prev returns the previous entry.
 func (c *baseCursor[T]) Prev() (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err

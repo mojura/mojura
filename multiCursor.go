@@ -25,7 +25,7 @@ func (c *multiCursor[T]) isDone() (err error) {
 	return c.txn.cc.isDone()
 }
 
-// Seek will seek to the provided ID.
+// Seek seeks to seekID and moves forward until a match is found.
 func (c *multiCursor[T]) Seek(seekID string) (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -39,7 +39,7 @@ func (c *multiCursor[T]) Seek(seekID string) (val T, err error) {
 	return c.get(entryID)
 }
 
-// SeekReverse will seek the provided ID and move reverse until match
+// SeekReverse seeks to seekID and moves in reverse until a match is found.
 func (c *multiCursor[T]) SeekReverse(seekID string) (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -53,7 +53,7 @@ func (c *multiCursor[T]) SeekReverse(seekID string) (val T, err error) {
 	return c.get(entryID)
 }
 
-// First will return the first entry
+// First returns the first matching entry.
 func (c *multiCursor[T]) First() (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -67,7 +67,7 @@ func (c *multiCursor[T]) First() (val T, err error) {
 	return c.get(entryID)
 }
 
-// Last will return the last entry
+// Last returns the last matching entry.
 func (c *multiCursor[T]) Last() (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -81,7 +81,7 @@ func (c *multiCursor[T]) Last() (val T, err error) {
 	return c.get(entryID)
 }
 
-// Next will return the next entry
+// Next returns the next matching entry.
 func (c *multiCursor[T]) Next() (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -95,7 +95,7 @@ func (c *multiCursor[T]) Next() (val T, err error) {
 	return c.get(entryID)
 }
 
-// Prev will return the previous entry
+// Prev returns the previous matching entry.
 func (c *multiCursor[T]) Prev() (val T, err error) {
 	if err = c.isDone(); err != nil {
 		return val, err
@@ -109,7 +109,7 @@ func (c *multiCursor[T]) Prev() (val T, err error) {
 	return c.get(entryID)
 }
 
-// HasForward will determine if an entry exists in a forward direction
+// HasForward reports whether entryID matches all filters when scanning forward.
 func (c *multiCursor[T]) HasForward(entryID string) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err
@@ -118,7 +118,7 @@ func (c *multiCursor[T]) HasForward(entryID string) (ok bool, err error) {
 	return c.mid.HasForward(entryID)
 }
 
-// HasReverse will determine if an entry exists in a reverse direction
+// HasReverse reports whether entryID matches all filters when scanning in reverse.
 func (c *multiCursor[T]) HasReverse(entryID string) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err

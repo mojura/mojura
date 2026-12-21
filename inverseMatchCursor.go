@@ -7,9 +7,7 @@ import (
 	"github.com/mojura/mojura/filters"
 )
 
-var (
-	_ filterCursor = &inverseMatchCursor[*Entry]{}
-)
+var _ filterCursor = &inverseMatchCursor[*Entry]{}
 
 func newInverseMatchCursor[T Value](txn *Transaction[T], f *filters.InverseMatchFilter) (cur *inverseMatchCursor[T], err error) {
 	var c inverseMatchCursor[T]
@@ -97,7 +95,7 @@ func (c *inverseMatchCursor[T]) nextBucket() (bktKey []byte, err error) {
 		case bktKey == nil:
 			return nil, Break
 		case bytes.Equal(bktKey, c.targetRelationshipID):
-
+			continue
 		default:
 			return bktKey, nil
 		}
@@ -159,7 +157,7 @@ func (c *inverseMatchCursor[T]) prevBucket() (bktKey []byte, err error) {
 		case bktKey == nil:
 			return nil, Break
 		case bytes.Equal(bktKey, c.targetRelationshipID):
-
+			continue
 		default:
 			return bktKey, nil
 		}
@@ -212,7 +210,6 @@ func (c *inverseMatchCursor[T]) firstBktKey() (bktKey []byte, err error) {
 			return nil, Break
 		case !bytes.Equal(c.targetRelationshipID, bktKey):
 			return bktKey, nil
-
 		default:
 			bktKey, _ = c.bktCur.Next()
 		}
@@ -249,7 +246,6 @@ func (c *inverseMatchCursor[T]) lastBktKey() (bktKey []byte, err error) {
 			return nil, Break
 		case !bytes.Equal(c.targetRelationshipID, bktKey):
 			return bktKey, nil
-
 		default:
 			bktKey, _ = c.bktCur.Prev()
 		}
@@ -304,7 +300,7 @@ func (c *inverseMatchCursor[T]) setCursor(relationshipID []byte) (err error) {
 	return nil
 }
 
-// SeekForward will seek the provided ID in a forward direction
+// SeekForward seeks to relationshipID and seekID in the forward direction.
 func (c *inverseMatchCursor[T]) SeekForward(relationshipID, seekID []byte) (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -337,7 +333,7 @@ func (c *inverseMatchCursor[T]) SeekForward(relationshipID, seekID []byte) (entr
 	}
 }
 
-// SeekReverse will seek the provided ID in a reverse direction
+// SeekReverse seeks to relationshipID and seekID in the reverse direction.
 func (c *inverseMatchCursor[T]) SeekReverse(relationshipID, seekID []byte) (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -374,7 +370,7 @@ func (c *inverseMatchCursor[T]) SeekReverse(relationshipID, seekID []byte) (entr
 	}
 }
 
-// First will return the first entry
+// First returns the first non-excluded entry ID.
 func (c *inverseMatchCursor[T]) First() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -383,7 +379,7 @@ func (c *inverseMatchCursor[T]) First() (entryID []byte, err error) {
 	return c.first()
 }
 
-// Next will return the next entry
+// Next returns the next non-excluded entry ID.
 func (c *inverseMatchCursor[T]) Next() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -392,7 +388,7 @@ func (c *inverseMatchCursor[T]) Next() (entryID []byte, err error) {
 	return c.next()
 }
 
-// Prev will return the previous entry
+// Prev returns the previous non-excluded entry ID.
 func (c *inverseMatchCursor[T]) Prev() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -401,7 +397,7 @@ func (c *inverseMatchCursor[T]) Prev() (entryID []byte, err error) {
 	return c.prev()
 }
 
-// Last will return the last entry
+// Last returns the last non-excluded entry ID.
 func (c *inverseMatchCursor[T]) Last() (entryID []byte, err error) {
 	if err = c.isDone(); err != nil {
 		return nil, err
@@ -410,7 +406,7 @@ func (c *inverseMatchCursor[T]) Last() (entryID []byte, err error) {
 	return c.last()
 }
 
-// HasForward will determine if an entry exists in a forward direction
+// HasForward reports whether entryID is absent from the excluded bucket.
 func (c *inverseMatchCursor[T]) HasForward(entryID []byte) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err
@@ -419,7 +415,7 @@ func (c *inverseMatchCursor[T]) HasForward(entryID []byte) (ok bool, err error) 
 	return c.has(entryID)
 }
 
-// HasReverse will determine if an entry exists in a reverse direction
+// HasReverse reports whether entryID is absent from the excluded bucket.
 func (c *inverseMatchCursor[T]) HasReverse(entryID []byte) (ok bool, err error) {
 	if err = c.isDone(); err != nil {
 		return false, err
