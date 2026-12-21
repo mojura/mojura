@@ -10,15 +10,15 @@ var (
 	_ StreamEncoder = &JSONEncoder{}
 )
 
-// JSONEncoder represents a JSON encoder
+// JSONEncoder encodes and decodes entry payloads as JSON.
 type JSONEncoder struct{}
 
-// Marshal is an encoding helper method
+// Marshal encodes value as JSON.
 func (j *JSONEncoder) Marshal(value any) (bs []byte, err error) {
 	return json.Marshal(value)
 }
 
-// Unmarshal is a decoding helper method
+// Unmarshal decodes JSON bytes into val.
 func (j *JSONEncoder) Unmarshal(bs []byte, val any) (err error) {
 	return json.Unmarshal(bs, val)
 }
