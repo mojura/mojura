@@ -2936,5 +2936,38 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 		if !errors.Is(res.err, ErrInvalidNumberOfRelationships) {
 			t.Fatalf("decodeBulkBatch(too many rels) err = %v, want ErrInvalidNumberOfRelationships", res.err)
 		}
+
+		// 5. populateBulkSnapshot cancels reader send and worker dequeue on early batch failure.
+		totalBlocks := (snapshotBulkWorkers() + 8) * snapshotBulkBatchSize
+		var cancelBuf bytes.Buffer
+		w := enkodo.NewWriter(&cancelBuf)
+		if err := w.Encode(kiroku.Block("corrupt-action-block")); err != nil {
+			t.Fatalf("encode corrupt block failed: %v", err)
+		}
+
+		for i := 1; i < totalBlocks; i++ {
+			if err := w.Encode(goodBlock); err != nil {
+				t.Fatalf("encode block %d failed: %v", i, err)
+			}
+		}
+
+		txnCancel := &mockBackendTxn{
+			buckets: map[string]backend.Bucket{
+				"entries": &mockBackendBucket{},
+				"lookups": &mockBackendBucket{},
+				"meta":    &mockBackendBucket{},
+				"relationships": &mockBackendBucket{
+					subBuckets: map[string]backend.Bucket{
+						"users":    &mockBackendBucket{},
+						"contacts": &mockBackendBucket{},
+						"groups":   &mockBackendBucket{},
+						"tags":     &mockBackendBucket{},
+					},
+				},
+			},
+		}
+		if _, err := m.populateBulkSnapshot(txnCancel, bytes.NewReader(cancelBuf.Bytes())); err == nil {
+			t.Fatal("populateBulkSnapshot(early corrupt block) succeeded unexpectedly")
+		}
 	})
 }
