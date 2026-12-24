@@ -63,12 +63,15 @@ type encryptedJSONWriter struct {
 }
 
 func (w *encryptedJSONWriter) Encode(v any) (err error) {
-	var marshalled []byte
+	var (
+		marshalled []byte
+		encrypted  []byte
+	)
+
 	if marshalled, err = json.Marshal(v); err != nil {
 		return err
 	}
 
-	var encrypted []byte
 	if encrypted, err = w.e.encrypt(marshalled); err != nil {
 		return err
 	}
@@ -86,15 +89,15 @@ type encryptedJSONReader struct {
 }
 
 func (r *encryptedJSONReader) Decode(v any) (err error) {
-	var bs []byte
-	if bs, err = io.ReadAll(r.r); err != nil {
-		return fmt.Errorf("read encrypted payload: %w", err)
-	}
-
 	var (
+		bs        []byte
 		jsonBytes []byte
 		errs      []error
 	)
+
+	if bs, err = io.ReadAll(r.r); err != nil {
+		return fmt.Errorf("read encrypted payload: %w", err)
+	}
 
 	// Fall back to treating bs as plaintext JSON if decryption fails.
 	if jsonBytes, err = r.e.decrypt(bs); err != nil {

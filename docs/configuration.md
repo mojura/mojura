@@ -95,9 +95,10 @@ a retained backup; configure a `Source` for exported history.
 ## Encoders
 
 By default, `NewEncoder` and `NewDecoder` delegate to `encoding/json`'s
-`json.NewEncoder` and `json.NewDecoder`. Custom [NewEncoderFunc and NewDecoderFunc](../encoder.go)
-factories match that constructor shape using single-method `Encoder`
-(`Encode(v any) error`) and `Decoder` (`Decode(v any) error`) interfaces:
+`json.NewEncoder` and `json.NewDecoder`. Custom [NewEncoderFunc](../encoder.go)
+and [NewDecoderFunc](../decoder.go) factories match that constructor shape using
+single-method `Encoder` (`Encode(v any) error`) and `Decoder`
+(`Decode(v any) error`) interfaces:
 
 ```go
 opts.NewEncoder = func(w io.Writer) mojura.Encoder { return json.NewEncoder(w) }

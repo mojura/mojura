@@ -62,9 +62,10 @@ func Test_Opts_MakeOpts(t *testing.T) {
 
 func Test_Opts_Validate(t *testing.T) {
 	type testcase struct {
-		name    string
-		opts    Opts
-		wantErr bool
+		name      string
+		opts      Opts
+		wantErr   bool
+		wantErrIs error
 	}
 
 	var tests = []testcase{
@@ -117,7 +118,8 @@ func Test_Opts_Validate(t *testing.T) {
 				o.NewDecoder = nil
 				return o
 			}(),
-			wantErr: true,
+			wantErr:   true,
+			wantErrIs: ErrEmptyDecoder,
 		},
 		{
 			name: "NewDecoder without NewEncoder",
@@ -126,7 +128,8 @@ func Test_Opts_Validate(t *testing.T) {
 				o.NewEncoder = nil
 				return o
 			}(),
-			wantErr: true,
+			wantErr:   true,
+			wantErrIs: ErrEmptyEncoder,
 		},
 		{
 			name:    "valid MakeOpts",
@@ -153,6 +156,10 @@ func Test_Opts_Validate(t *testing.T) {
 				t.Fatalf("Validate() error = %v, wantErr = %v", err, tt.wantErr)
 			}
 
+			if tt.wantErrIs != nil && !errors.Is(err, tt.wantErrIs) {
+				t.Fatalf("Validate() error = %v, want %v", err, tt.wantErrIs)
+			}
+
 			if !tt.wantErr {
 				if o.IndexLength != DefaultIndexLength {
 					t.Fatalf("IndexLength = %d, want %d", o.IndexLength, DefaultIndexLength)
@@ -168,19 +175,6 @@ func Test_Opts_Validate(t *testing.T) {
 			}
 		})
 	}
-	t.Run("missing pair returns sentinel error", func(t *testing.T) {
-		onlyEnc := MakeOpts("entries", "/tmp/data")
-		onlyEnc.NewDecoder = nil
-		if err := onlyEnc.Validate(); !errors.Is(err, ErrEmptyDecoder) {
-			t.Fatalf("Validate() error = %v, want %v", err, ErrEmptyDecoder)
-		}
-
-		onlyDec := MakeOpts("entries", "/tmp/data")
-		onlyDec.NewEncoder = nil
-		if err := onlyDec.Validate(); !errors.Is(err, ErrEmptyEncoder) {
-			t.Fatalf("Validate() error = %v, want %v", err, ErrEmptyEncoder)
-		}
-	})
 }
 
 func Test_Opts_fill(t *testing.T) {
