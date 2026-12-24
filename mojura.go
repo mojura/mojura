@@ -394,11 +394,11 @@ func (m *Mojura[T]) purge(txn backend.Transaction) (err error) {
 }
 
 func (m *Mojura[T]) marshal(val any) (bs []byte, err error) {
-	return m.opts.Encoder.Marshal(val)
+	return marshal(m.opts.NewEncoder, val)
 }
 
 func (m *Mojura[T]) unmarshal(bs []byte, val any) (err error) {
-	return m.opts.Encoder.Unmarshal(bs, val)
+	return unmarshal(m.opts.NewDecoder, bs, val)
 }
 
 func (m *Mojura[T]) newValueFromBytes(bs []byte) (val T, err error) {

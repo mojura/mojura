@@ -738,25 +738,44 @@ func Test_Core_processBlock_TypeDeleteReplayRemovesRelationships(t *testing.T) {
 }
 
 type failingEncoder struct {
-	marshalErr   error
-	unmarshalErr error
-	inner        Encoder
+	encodeErr error
+	decodeErr error
+	newEnc    NewEncoderFunc
+	newDec    NewDecoderFunc
 }
 
-func (f *failingEncoder) Marshal(v any) (bs []byte, err error) {
-	if f.marshalErr != nil {
-		return nil, f.marshalErr
-	}
-
-	return f.inner.Marshal(v)
+func (f *failingEncoder) NewEncoder(w io.Writer) (enc Encoder) {
+	return failingStreamEncoder{err: f.encodeErr, inner: f.newEnc(w)}
 }
 
-func (f *failingEncoder) Unmarshal(bs []byte, v any) (err error) {
-	if f.unmarshalErr != nil {
-		return f.unmarshalErr
+func (f *failingEncoder) NewDecoder(r io.Reader) (dec Decoder) {
+	return failingStreamDecoder{err: f.decodeErr, inner: f.newDec(r)}
+}
+
+type failingStreamEncoder struct {
+	err   error
+	inner Encoder
+}
+
+func (f failingStreamEncoder) Encode(v any) (err error) {
+	if f.err != nil {
+		return f.err
 	}
 
-	return f.inner.Unmarshal(bs, v)
+	return f.inner.Encode(v)
+}
+
+type failingStreamDecoder struct {
+	err   error
+	inner Decoder
+}
+
+func (f failingStreamDecoder) Decode(v any) (err error) {
+	if f.err != nil {
+		return f.err
+	}
+
+	return f.inner.Decode(v)
 }
 
 type failingBlockWriter struct {
@@ -1729,12 +1748,13 @@ func Test_Core_Transaction_CancelledContext(t *testing.T) {
 func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 	t.Run("edit marshal failure leaves relationship indexes intact", func(t *testing.T) {
 		var (
-			marshalErr = errors.New("marshal failed")
-			enc        = &failingEncoder{inner: &JSONEncoder{}}
-			opts       = MakeOpts("marshal-fail", t.TempDir())
+			encodeErr = errors.New("encode failed")
+			enc       = &failingEncoder{newEnc: defaultNewEncoder, newDec: defaultNewDecoder}
+			opts      = MakeOpts("marshal-fail", t.TempDir())
 		)
 
-		opts.Encoder = enc
+		opts.NewEncoder = enc.NewEncoder
+		opts.NewDecoder = enc.NewDecoder
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 
 		in := makeTestStruct("u_old", "c_old", "g_old", "initial")
@@ -1743,17 +1763,17 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 			t.Fatalf("New() failed: %v", err)
 		}
 
-		enc.marshalErr = marshalErr
+		enc.encodeErr = encodeErr
 		_, err = m.Update(created.ID, func(v *testStruct) error {
 			v.UserID = "u_new"
 			v.Value = "updated"
 			return nil
 		})
-		if !errors.Is(err, marshalErr) {
-			t.Fatalf("Update() error = %v, want %v", err, marshalErr)
+		if !errors.Is(err, encodeErr) {
+			t.Fatalf("Update() error = %v, want %v", err, encodeErr)
 		}
 
-		enc.marshalErr = nil
+		enc.encodeErr = nil
 		got, err := m.Get(created.ID)
 		if err != nil || got.UserID != "u_old" || got.Value != "initial" {
 			t.Fatalf("Get() after marshal fail = (%+v, %v), want UserID=u_old Value=initial", got, err)

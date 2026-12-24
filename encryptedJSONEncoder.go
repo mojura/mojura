@@ -10,8 +10,6 @@ import (
 	"io"
 )
 
-var _ Encoder = &EncryptedJSONEncoder{}
-
 // NewEncryptedJSONEncoder constructs an AES-GCM encoder for JSON entry payloads.
 // key must contain exactly 16, 24, or 32 raw bytes; it is not decoded or derived.
 // On error, the returned encoder must not be used.
@@ -40,31 +38,71 @@ type EncryptedJSONEncoder struct {
 	aead cipher.AEAD
 }
 
-// Marshal encodes value as JSON and prepends a random nonce to AES-GCM ciphertext.
-func (e *EncryptedJSONEncoder) Marshal(value any) (bs []byte, err error) {
-	var marshalled []byte
-	if marshalled, err = json.Marshal(value); err != nil {
-		return nil, err
+// NewEncoder constructs an Encoder that JSON-encodes values, encrypts them with
+// AES-GCM using a random nonce, and writes the ciphertext to w.
+func (e *EncryptedJSONEncoder) NewEncoder(w io.Writer) (out Encoder) {
+	return &encryptedJSONWriter{
+		e: e,
+		w: w,
 	}
-
-	return e.encrypt(marshalled)
 }
 
-// Unmarshal decrypts bs and decodes JSON into val. If decryption fails, it accepts
-// valid plaintext JSON for compatibility.
-func (e *EncryptedJSONEncoder) Unmarshal(bs []byte, val any) (err error) {
+// NewDecoder constructs a Decoder that reads from r, decrypts AES-GCM ciphertext,
+// and decodes JSON into the destination. If decryption fails, it accepts valid
+// plaintext JSON for compatibility.
+func (e *EncryptedJSONEncoder) NewDecoder(r io.Reader) (out Decoder) {
+	return &encryptedJSONReader{
+		e: e,
+		r: r,
+	}
+}
+
+type encryptedJSONWriter struct {
+	e *EncryptedJSONEncoder
+	w io.Writer
+}
+
+func (w *encryptedJSONWriter) Encode(v any) (err error) {
+	var marshalled []byte
+	if marshalled, err = json.Marshal(v); err != nil {
+		return err
+	}
+
+	var encrypted []byte
+	if encrypted, err = w.e.encrypt(marshalled); err != nil {
+		return err
+	}
+
+	if _, err = w.w.Write(encrypted); err != nil {
+		return fmt.Errorf("write encrypted payload: %w", err)
+	}
+
+	return nil
+}
+
+type encryptedJSONReader struct {
+	e *EncryptedJSONEncoder
+	r io.Reader
+}
+
+func (r *encryptedJSONReader) Decode(v any) (err error) {
+	var bs []byte
+	if bs, err = io.ReadAll(r.r); err != nil {
+		return fmt.Errorf("read encrypted payload: %w", err)
+	}
+
 	var (
 		jsonBytes []byte
 		errs      []error
 	)
 
 	// Fall back to treating bs as plaintext JSON if decryption fails.
-	if jsonBytes, err = e.decrypt(bs); err != nil {
+	if jsonBytes, err = r.e.decrypt(bs); err != nil {
 		errs = append(errs, err)
 		jsonBytes = bs
 	}
 
-	if err = json.Unmarshal(jsonBytes, val); err != nil {
+	if err = json.Unmarshal(jsonBytes, v); err != nil {
 		errs = append(errs, err)
 		return errors.Join(errs...)
 	}

@@ -182,7 +182,7 @@ deletes, they act as the source of truth for reconstructing a database:
   switching storage backends (`opts.Initializer`) only requires starting Mojura
   against a fresh `Dir` with the same `Name`/`Namespace` and `Source`.
 - **Schema and relationship-index migrations**: During replay, Mojura decodes each
-  entry with the configured `Encoder`, rewrites it into the backend, rebuilds its
+  entry with the configured `NewDecoder`, rewrites it into the backend, rebuilds its
   relationship indexes using the current struct tags or `GetRelationships`
   implementation, and advances next-ID metadata for numeric IDs. Opening a fresh
   database against existing logs therefore rebuilds all secondary indexes cleanly

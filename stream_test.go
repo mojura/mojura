@@ -34,42 +34,54 @@ func (r errReader) Read([]byte) (n int, err error) {
 }
 
 type countingStreamEncoder struct {
-	inner       StreamEncoder
-	marshalErr  error
+	newEnc      NewEncoderFunc
+	newDec      NewDecoderFunc
 	encodeErr   error
 	decodeErr   error
 	encodeCalls int
 	decodeCalls int
 }
 
-func (e *countingStreamEncoder) Marshal(v any) (bs []byte, err error) {
-	if e.marshalErr != nil {
-		return nil, e.marshalErr
+func (e *countingStreamEncoder) NewEncoder(w io.Writer) (enc Encoder) {
+	return &countingEncoder{
+		parent: e,
+		inner:  e.newEnc(w),
 	}
-
-	return e.inner.(*JSONEncoder).Marshal(v)
 }
 
-func (e *countingStreamEncoder) Unmarshal(bs []byte, v any) (err error) {
-	return e.inner.(*JSONEncoder).Unmarshal(bs, v)
+func (e *countingStreamEncoder) NewDecoder(r io.Reader) (dec Decoder) {
+	return &countingDecoder{
+		parent: e,
+		inner:  e.newDec(r),
+	}
 }
 
-func (e *countingStreamEncoder) Encode(w io.Writer, v any) (err error) {
-	e.encodeCalls++
-	if e.encodeErr != nil {
-		return e.encodeErr
-	}
-
-	return e.inner.Encode(w, v)
+type countingEncoder struct {
+	parent *countingStreamEncoder
+	inner  Encoder
 }
 
-func (e *countingStreamEncoder) Decode(r io.Reader, v any) (err error) {
-	e.decodeCalls++
-	if e.decodeErr != nil {
-		return e.decodeErr
+func (e *countingEncoder) Encode(v any) (err error) {
+	e.parent.encodeCalls++
+	if e.parent.encodeErr != nil {
+		return e.parent.encodeErr
 	}
 
-	return e.inner.Decode(r, v)
+	return e.inner.Encode(v)
+}
+
+type countingDecoder struct {
+	parent *countingStreamEncoder
+	inner  Decoder
+}
+
+func (d *countingDecoder) Decode(v any) (err error) {
+	d.parent.decodeCalls++
+	if d.parent.decodeErr != nil {
+		return d.parent.decodeErr
+	}
+
+	return d.inner.Decode(v)
 }
 
 type streamMockBucket struct {
@@ -253,20 +265,18 @@ func (t *streamMockTxn) DeleteBucket(key []byte) (err error) {
 	return nil
 }
 
-func Test_JSONEncoder_Encode_Decode(t *testing.T) {
-	var enc JSONEncoder
-
+func Test_DefaultEncoder_Encode_Decode(t *testing.T) {
 	t.Run("round trip", func(t *testing.T) {
 		in := newTestStruct("u1", "c1", "g1", "stream-value")
 		in.SetID("00000001")
 
 		var buf bytes.Buffer
-		if err := enc.Encode(&buf, in); err != nil {
+		if err := defaultNewEncoder(&buf).Encode(in); err != nil {
 			t.Fatalf("Encode() failed: %v", err)
 		}
 
 		var out *testStruct
-		if err := enc.Decode(&buf, &out); err != nil {
+		if err := defaultNewDecoder(&buf).Decode(&out); err != nil {
 			t.Fatalf("Decode() failed: %v", err)
 		}
 
@@ -279,24 +289,24 @@ func Test_JSONEncoder_Encode_Decode(t *testing.T) {
 		writeErr := errors.New("write failed")
 		readErr := errors.New("read failed")
 
-		if err := enc.Encode(&bytes.Buffer{}, make(chan int)); err == nil {
+		if err := defaultNewEncoder(&bytes.Buffer{}).Encode(make(chan int)); err == nil {
 			t.Fatal("Encode(chan) succeeded unexpectedly")
 		}
 
-		if err := enc.Encode(errWriter{err: writeErr}, map[string]string{"k": "v"}); !errors.Is(err, writeErr) {
+		if err := defaultNewEncoder(errWriter{err: writeErr}).Encode(map[string]string{"k": "v"}); !errors.Is(err, writeErr) {
 			t.Fatalf("Encode(errWriter) error = %v, want %v", err, writeErr)
 		}
 
 		var out testStruct
-		if err := enc.Decode(bytes.NewReader([]byte("{invalid")), &out); err == nil {
+		if err := defaultNewDecoder(bytes.NewReader([]byte("{invalid"))).Decode(&out); err == nil {
 			t.Fatal("Decode(invalid JSON) succeeded unexpectedly")
 		}
 
-		if err := enc.Decode(bytes.NewReader(nil), &out); !errors.Is(err, io.EOF) {
+		if err := defaultNewDecoder(bytes.NewReader(nil)).Decode(&out); !errors.Is(err, io.EOF) {
 			t.Fatalf("Decode(empty) error = %v, want io.EOF", err)
 		}
 
-		if err := enc.Decode(errReader{err: readErr}, &out); !errors.Is(err, readErr) {
+		if err := defaultNewDecoder(errReader{err: readErr}).Decode(&out); !errors.Is(err, readErr) {
 			t.Fatalf("Decode(errReader) error = %v, want %v", err, readErr)
 		}
 	})
@@ -517,11 +527,12 @@ func Test_Stream_Put_New_Update(t *testing.T) {
 	})
 
 	t.Run("propagates encode write and BlockWriter errors", func(t *testing.T) {
-		enc := &countingStreamEncoder{inner: &JSONEncoder{}}
+		enc := &countingStreamEncoder{newEnc: defaultNewEncoder, newDec: defaultNewDecoder}
 		db := newStreamMockBackend()
 		opts := MakeOpts("stream-errs", t.TempDir())
 		opts.Initializer = &mockBackendInitializer{db: db}
-		opts.Encoder = enc
+		opts.NewEncoder = enc.NewEncoder
+		opts.NewDecoder = enc.NewDecoder
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 
 		// Encode error rolls back CurrentIndex in New.
@@ -566,17 +577,18 @@ func Test_Stream_Put_New_Update(t *testing.T) {
 	})
 }
 
-func Test_Stream_Fallback(t *testing.T) {
-	t.Run("non-StreamEncoder falls back to Bucket.Get and Bucket.Put", func(t *testing.T) {
+func Test_Stream_EncryptedAndFallback(t *testing.T) {
+	t.Run("EncryptedJSONEncoder streams via Bucket.Read and Bucket.Write", func(t *testing.T) {
 		enc, err := NewEncryptedJSONEncoder("0123456789abcdef")
 		if err != nil {
 			t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
 		}
 
 		db := newStreamMockBackend()
-		opts := MakeOpts("stream-fallback-enc", t.TempDir())
+		opts := MakeOpts("stream-enc", t.TempDir())
 		opts.Initializer = &mockBackendInitializer{db: db}
-		opts.Encoder = enc
+		opts.NewEncoder = enc.NewEncoder
+		opts.NewDecoder = enc.NewDecoder
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 
 		db.entries.resetCounts()
@@ -593,16 +605,16 @@ func Test_Stream_Fallback(t *testing.T) {
 		}
 
 		gets, puts, reads, writes := db.entries.counts()
-		if reads != 0 || writes != 0 {
-			t.Fatalf("stream counts = (reads=%d, writes=%d), want (0, 0)", reads, writes)
+		if gets != 0 || puts != 0 {
+			t.Fatalf("non-stream counts = (gets=%d, puts=%d), want (0, 0)", gets, puts)
 		}
 
-		if gets == 0 || puts != 1 {
-			t.Fatalf("fallback counts = (gets=%d, puts=%d), want (gets>0, puts=1)", gets, puts)
+		if reads != 2 || writes != 1 {
+			t.Fatalf("stream counts = (reads=%d, writes=%d), want (2, 1)", reads, writes)
 		}
 	})
 
-	t.Run("non-streaming backend falls back to Bucket.Get and Bucket.Put", func(t *testing.T) {
+	t.Run("non-streaming backend falls back to Bucket.Get and Bucket.Put using NewEncoder and NewDecoder", func(t *testing.T) {
 		entriesBkt := &mockBackendBucket{
 			data:       make(map[string][]byte),
 			subBuckets: make(map[string]backend.Bucket),
@@ -624,10 +636,11 @@ func Test_Stream_Fallback(t *testing.T) {
 			},
 		}
 
-		enc := &countingStreamEncoder{inner: &JSONEncoder{}}
+		enc := &countingStreamEncoder{newEnc: defaultNewEncoder, newDec: defaultNewDecoder}
 		opts := MakeOpts("stream-fallback-bkt", t.TempDir())
 		opts.Initializer = &mockBackendInitializer{db: &mockBackend{txn: btxn}}
-		opts.Encoder = enc
+		opts.NewEncoder = enc.NewEncoder
+		opts.NewDecoder = enc.NewDecoder
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 
 		in := makeTestStruct("u1", "c1", "g1", "plain")
@@ -641,8 +654,8 @@ func Test_Stream_Fallback(t *testing.T) {
 			t.Fatalf("Get() = (%+v, %v), want Value=plain", got, err)
 		}
 
-		if enc.encodeCalls != 0 || enc.decodeCalls != 0 {
-			t.Fatalf("StreamEncoder calls = (encode=%d, decode=%d), want (0, 0)", enc.encodeCalls, enc.decodeCalls)
+		if enc.encodeCalls != 1 || enc.decodeCalls != 1 {
+			t.Fatalf("encoder/decoder calls = (encode=%d, decode=%d), want (1, 1)", enc.encodeCalls, enc.decodeCalls)
 		}
 	})
 }
@@ -665,7 +678,7 @@ func Test_Stream_And_Transaction_ErrorPaths(t *testing.T) {
 	}
 
 	in := makeTestStruct("u1", "c1", "g1", "v1")
-	if err := canceledTxn.streamEntry(newStreamMockBucket(), &JSONEncoder{}, []byte("k1"), &in); !errors.Is(err, context.Canceled) {
+	if err := canceledTxn.streamEntry(newStreamMockBucket(), []byte("k1"), &in); !errors.Is(err, context.Canceled) {
 		t.Fatalf("streamEntry(canceled) err = %v, want context.Canceled", err)
 	}
 
