@@ -48,24 +48,24 @@ func TestEncryptedJSONEncoder_Marshal_Unmarshal_RoundTrip(t *testing.T) {
 				t.Fatalf("could not construct receiver type: %v", err)
 			}
 
-			got, gotErr := marshal(e.NewEncoder, tt.value)
+			got, gotErr := MakeCodec(e.NewEncoder, e.NewDecoder).Marshal(tt.value)
 			if gotErr != nil {
 				if !tt.wantErr {
-					t.Errorf("marshal(e.NewEncoder) failed: %v", gotErr)
+					t.Errorf("Marshal() failed: %v", gotErr)
 				}
 				return
 			}
 			if tt.wantErr {
-				t.Fatal("marshal(e.NewEncoder) succeeded unexpectedly")
+				t.Fatal("Marshal() succeeded unexpectedly")
 			}
 
 			var result testvalue
-			if err = unmarshal(e.NewDecoder, got, &result); err != nil {
-				t.Errorf("unmarshal(e.NewDecoder) failed: %v", err)
+			if err = MakeCodec(e.NewEncoder, e.NewDecoder).Unmarshal(got, &result); err != nil {
+				t.Errorf("Unmarshal() failed: %v", err)
 			}
 
 			if tt.value != result {
-				t.Errorf("unmarshal(e.NewDecoder) = %v, want %v", result, tt.value)
+				t.Errorf("Unmarshal() = %v, want %v", result, tt.value)
 			}
 		})
 	}
@@ -117,7 +117,7 @@ func TestEncryptedJSONEncoder_BackCompat_PlainJSON(t *testing.T) {
 	}
 
 	var got testvalue
-	if err := unmarshal(e.NewDecoder, plain, &got); err != nil {
+	if err := MakeCodec(e.NewEncoder, e.NewDecoder).Unmarshal(plain, &got); err != nil {
 		t.Fatalf("Unmarshal() plain JSON failed: %v", err)
 	}
 
@@ -142,13 +142,13 @@ func TestEncryptedJSONEncoder_WrongKey_Fails(t *testing.T) {
 	}
 
 	in := testvalue{Foo: 1, Bar: "x"}
-	ct, err := marshal(e1.NewEncoder, in)
+	ct, err := MakeCodec(e1.NewEncoder, e1.NewDecoder).Marshal(in)
 	if err != nil {
 		t.Fatalf("Marshal() with e1 failed: %v", err)
 	}
 
 	var out testvalue
-	if err := unmarshal(e2.NewDecoder, ct, &out); err == nil {
+	if err := MakeCodec(e2.NewEncoder, e2.NewDecoder).Unmarshal(ct, &out); err == nil {
 		t.Fatal("Unmarshal() with wrong key succeeded unexpectedly")
 	}
 }
@@ -165,11 +165,12 @@ func TestEncryptedJSONEncoder_NonceRandomized(t *testing.T) {
 	}
 
 	v := testvalue{Foo: 99, Bar: "nonce"}
-	a, err := marshal(e.NewEncoder, v)
+	codec := MakeCodec(e.NewEncoder, e.NewDecoder)
+	a, err := codec.Marshal(v)
 	if err != nil {
 		t.Fatalf("first Marshal() failed: %v", err)
 	}
-	b, err := marshal(e.NewEncoder, v)
+	b, err := codec.Marshal(v)
 	if err != nil {
 		t.Fatalf("second Marshal() failed: %v", err)
 	}
@@ -191,7 +192,8 @@ func TestEncryptedJSONEncoder_TamperDetect(t *testing.T) {
 	}
 
 	orig := testvalue{Foo: 7, Bar: "auth"}
-	ct, err := marshal(e.NewEncoder, orig)
+	codec := MakeCodec(e.NewEncoder, e.NewDecoder)
+	ct, err := codec.Marshal(orig)
 	if err != nil {
 		t.Fatalf("Marshal() failed: %v", err)
 	}
@@ -205,7 +207,7 @@ func TestEncryptedJSONEncoder_TamperDetect(t *testing.T) {
 	ctTampered[len(ctTampered)-1] ^= 0xFF
 
 	var out testvalue
-	if err := unmarshal(e.NewDecoder, ctTampered, &out); err == nil {
+	if err := codec.Unmarshal(ctTampered, &out); err == nil {
 		t.Fatal("Unmarshal() succeeded on tampered ciphertext; expected authentication failure")
 	}
 }
@@ -287,7 +289,7 @@ func Test_EncryptedJSONEncoder_ShortInputs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dst := tt.target()
-			err := unmarshal(enc.NewDecoder, []byte(tt.input), dst)
+			err := MakeCodec(enc.NewEncoder, enc.NewDecoder).Unmarshal([]byte(tt.input), dst)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Unmarshal(%q) error = %v, wantErr = %v", tt.input, err, tt.wantErr)
 			}
@@ -305,7 +307,7 @@ func Test_EncryptedJSONEncoder_MarshalError(t *testing.T) {
 		t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
 	}
 
-	bs, err := marshal(enc.NewEncoder, make(chan int))
+	bs, err := MakeCodec(enc.NewEncoder, enc.NewDecoder).Marshal(make(chan int))
 	if err == nil {
 		t.Fatal("Marshal(chan int) succeeded unexpectedly")
 	}
@@ -343,7 +345,7 @@ func Test_EncryptedJSONEncoder_InvalidJSONFallback(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out map[string]any
-			err := unmarshal(enc.NewDecoder, tt.input, &out)
+			err := MakeCodec(enc.NewEncoder, enc.NewDecoder).Unmarshal(tt.input, &out)
 			if err == nil {
 				t.Fatal("Unmarshal() succeeded unexpectedly")
 			}
@@ -384,14 +386,15 @@ func Test_EncryptedJSONEncoder_Concurrent(t *testing.T) {
 			defer wg.Done()
 			for i := range iterations {
 				in := payload{Index: worker*1000 + i, Text: "concurrent"}
-				bs, err := marshal(enc.NewEncoder, in)
+				codec := MakeCodec(enc.NewEncoder, enc.NewDecoder)
+				bs, err := codec.Marshal(in)
 				if err != nil {
 					t.Errorf("Marshal() failed: %v", err)
 					return
 				}
 
 				var out payload
-				if err := unmarshal(enc.NewDecoder, bs, &out); err != nil {
+				if err := codec.Unmarshal(bs, &out); err != nil {
 					t.Errorf("Unmarshal() failed: %v", err)
 					return
 				}
@@ -428,14 +431,15 @@ func Test_EncryptedJSONEncoder_CachedAndZeroValueFallback(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			in := payload{Name: "fallback"}
-			bs, err := marshal(zeroEnc.NewEncoder, in)
+			codec := MakeCodec(zeroEnc.NewEncoder, zeroEnc.NewDecoder)
+			bs, err := codec.Marshal(in)
 			if err != nil {
 				t.Errorf("Marshal() with zero-value AEAD failed: %v", err)
 				return
 			}
 
 			var out payload
-			if err := unmarshal(zeroEnc.NewDecoder, bs, &out); err != nil {
+			if err := codec.Unmarshal(bs, &out); err != nil {
 				t.Errorf("Unmarshal() with zero-value AEAD failed: %v", err)
 				return
 			}
@@ -449,7 +453,7 @@ func Test_EncryptedJSONEncoder_CachedAndZeroValueFallback(t *testing.T) {
 	wg.Wait()
 
 	invalidZero := &EncryptedJSONEncoder{key: []byte("bad")}
-	if _, err := marshal(invalidZero.NewEncoder, payload{Name: "bad"}); err == nil {
+	if _, err := MakeCodec(invalidZero.NewEncoder, invalidZero.NewDecoder).Marshal(payload{Name: "bad"}); err == nil {
 		t.Fatal("Marshal() with invalid key succeeded unexpectedly")
 	}
 }
@@ -504,13 +508,14 @@ func Test_EncryptedJSONEncoder_ZeroValueAndInvalidKeyErrors(t *testing.T) {
 				t.Fatalf("decrypt() error = %v, want create AES cipher context", err)
 			}
 
-			if _, err := marshal(tt.enc.NewEncoder, payload{Name: "x"}); err == nil || !strings.Contains(err.Error(), "create AES cipher:") {
+			codec := MakeCodec(tt.enc.NewEncoder, tt.enc.NewDecoder)
+			if _, err := codec.Marshal(payload{Name: "x"}); err == nil || !strings.Contains(err.Error(), "create AES cipher:") {
 				t.Fatalf("Marshal() error = %v, want create AES cipher context", err)
 			}
 
 			var out payload
 			var err error
-			err = unmarshal(tt.enc.NewDecoder, tt.in, &out)
+			err = codec.Unmarshal(tt.in, &out)
 			switch tt.wantPlain {
 			case true:
 				if err != nil {
@@ -558,7 +563,7 @@ func Test_EncryptedJSONEncoder_EncryptNonceError(t *testing.T) {
 		rand.Reader = origReader
 	}()
 
-	if _, err = marshal(enc.NewEncoder, map[string]string{"name": "value"}); !errors.Is(err, wantErr) {
+	if _, err = MakeCodec(enc.NewEncoder, enc.NewDecoder).Marshal(map[string]string{"name": "value"}); !errors.Is(err, wantErr) {
 		t.Fatalf("Marshal() error = %v, want %v", err, wantErr)
 	}
 

@@ -3,7 +3,6 @@ package mojura
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -378,30 +377,9 @@ func writeBulkBatch(
 	return nil
 }
 
-func defaultNewEncoder(w io.Writer) (enc Encoder) {
-	return json.NewEncoder(w)
-}
-
-func defaultNewDecoder(r io.Reader) (dec Decoder) {
-	return json.NewDecoder(r)
-}
-
-func marshal(newEncoder NewEncoderFunc, val any) (bs []byte, err error) {
-	var buf bytes.Buffer
-	if err = newEncoder(&buf).Encode(val); err != nil {
-		return nil, err
-	}
-
-	return buf.Bytes(), nil
-}
-
-func unmarshal(newDecoder NewDecoderFunc, bs []byte, val any) (err error) {
-	return newDecoder(bytes.NewReader(bs)).Decode(val)
-}
-
-func readStreamEntry[T Value](sr streamReader, newDecoder NewDecoderFunc, entryID []byte) (val T, err error) {
+func readStreamEntry[T Value](sr streamReader, codec Codec, entryID []byte) (val T, err error) {
 	if err = sr.Read(entryID, func(r io.ReadSeeker) (err error) {
-		return newDecoder(r).Decode(&val)
+		return codec.Decode(r, &val)
 	}); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return val, ErrEntryNotFound

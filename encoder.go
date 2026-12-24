@@ -8,4 +8,4 @@ type Encoder interface {
 }
 
 // NewEncoderFunc constructs an Encoder that writes to w.
-type NewEncoderFunc func(w io.Writer) Encoder
+type NewEncoderFunc[E Encoder] func(w io.Writer) E

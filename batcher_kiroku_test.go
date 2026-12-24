@@ -3,6 +3,7 @@ package mojura
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1681,8 +1682,8 @@ func buildSnapshotBytes(t *testing.T, entries []testSnapshotEntry) (out []byte) 
 		)
 
 		e.val.SetID(e.id)
-		if valBytes, err = marshal(defaultNewEncoder, e.val); err != nil {
-			t.Fatalf("marshal(%q) failed: %v", e.id, err)
+		if valBytes, err = MakeCodec(json.NewEncoder, json.NewDecoder).Marshal(e.val); err != nil {
+			t.Fatalf("Marshal(%q) failed: %v", e.id, err)
 		}
 
 		block := encodeTestAction(t, action.Action{
@@ -2379,6 +2380,7 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 			t.Fatalf("NewEncryptedJSONEncoder() failed: %v", err)
 		}
 
+		codec := MakeCodec(enc.NewEncoder, enc.NewDecoder)
 		var buf bytes.Buffer
 		ew := enkodo.NewWriter(&buf)
 		for i := 0; i < 150; i++ {
@@ -2391,8 +2393,8 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 			entry.SetID(id)
 
 			var valBytes []byte
-			if valBytes, err = marshal(enc.NewEncoder, entry); err != nil {
-				t.Fatalf("marshal(%q) failed: %v", id, err)
+			if valBytes, err = codec.Marshal(entry); err != nil {
+				t.Fatalf("Marshal(%q) failed: %v", id, err)
 			}
 
 			block := encodeTestAction(t, action.Action{
@@ -2407,8 +2409,7 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 
 		bulk := &mockBulkBackend{}
 		opts := MakeOpts("bulk-enc-tags", t.TempDir())
-		opts.NewEncoder = enc.NewEncoder
-		opts.NewDecoder = enc.NewDecoder
+		opts.Codec = codec
 		opts.Initializer = &mockBulkBackendInitializer{inner: kura.New(), bulk: bulk}
 
 		m, err := New[*bulkTagEntry](opts)
@@ -2528,9 +2529,9 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 
 		writeEntry := func(id string, v *testStruct) {
 			v.SetID(id)
-			bs, err := marshal(defaultNewEncoder, v)
+			bs, err := MakeCodec(json.NewEncoder, json.NewDecoder).Marshal(v)
 			if err != nil {
-				t.Fatalf("marshal(%q) failed: %v", id, err)
+				t.Fatalf("Marshal(%q) failed: %v", id, err)
 			}
 
 			block := encodeTestAction(t, action.Action{

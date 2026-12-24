@@ -3,6 +3,7 @@ package mojura
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,8 +35,8 @@ func (r errReader) Read([]byte) (n int, err error) {
 }
 
 type countingStreamEncoder struct {
-	newEnc      NewEncoderFunc
-	newDec      NewDecoderFunc
+	newEnc      NewEncoderFunc[*json.Encoder]
+	newDec      NewDecoderFunc[*json.Decoder]
 	encodeErr   error
 	decodeErr   error
 	encodeCalls int
@@ -265,18 +266,20 @@ func (t *streamMockTxn) DeleteBucket(key []byte) (err error) {
 	return nil
 }
 
-func Test_DefaultEncoder_Encode_Decode(t *testing.T) {
+func Test_DefaultCodec_Encode_Decode(t *testing.T) {
+	codec := MakeCodec(json.NewEncoder, json.NewDecoder)
+
 	t.Run("round trip", func(t *testing.T) {
 		in := newTestStruct("u1", "c1", "g1", "stream-value")
 		in.SetID("00000001")
 
 		var buf bytes.Buffer
-		if err := defaultNewEncoder(&buf).Encode(in); err != nil {
+		if err := codec.Encode(&buf, in); err != nil {
 			t.Fatalf("Encode() failed: %v", err)
 		}
 
 		var out *testStruct
-		if err := defaultNewDecoder(&buf).Decode(&out); err != nil {
+		if err := codec.Decode(&buf, &out); err != nil {
 			t.Fatalf("Decode() failed: %v", err)
 		}
 
@@ -289,24 +292,24 @@ func Test_DefaultEncoder_Encode_Decode(t *testing.T) {
 		writeErr := errors.New("write failed")
 		readErr := errors.New("read failed")
 
-		if err := defaultNewEncoder(&bytes.Buffer{}).Encode(make(chan int)); err == nil {
+		if err := codec.Encode(&bytes.Buffer{}, make(chan int)); err == nil {
 			t.Fatal("Encode(chan) succeeded unexpectedly")
 		}
 
-		if err := defaultNewEncoder(errWriter{err: writeErr}).Encode(map[string]string{"k": "v"}); !errors.Is(err, writeErr) {
+		if err := codec.Encode(errWriter{err: writeErr}, map[string]string{"k": "v"}); !errors.Is(err, writeErr) {
 			t.Fatalf("Encode(errWriter) error = %v, want %v", err, writeErr)
 		}
 
 		var out testStruct
-		if err := defaultNewDecoder(bytes.NewReader([]byte("{invalid"))).Decode(&out); err == nil {
+		if err := codec.Decode(bytes.NewReader([]byte("{invalid")), &out); err == nil {
 			t.Fatal("Decode(invalid JSON) succeeded unexpectedly")
 		}
 
-		if err := defaultNewDecoder(bytes.NewReader(nil)).Decode(&out); !errors.Is(err, io.EOF) {
+		if err := codec.Decode(bytes.NewReader(nil), &out); !errors.Is(err, io.EOF) {
 			t.Fatalf("Decode(empty) error = %v, want io.EOF", err)
 		}
 
-		if err := defaultNewDecoder(errReader{err: readErr}).Decode(&out); !errors.Is(err, readErr) {
+		if err := codec.Decode(errReader{err: readErr}, &out); !errors.Is(err, readErr) {
 			t.Fatalf("Decode(errReader) error = %v, want %v", err, readErr)
 		}
 	})
@@ -527,12 +530,11 @@ func Test_Stream_Put_New_Update(t *testing.T) {
 	})
 
 	t.Run("propagates encode write and BlockWriter errors", func(t *testing.T) {
-		enc := &countingStreamEncoder{newEnc: defaultNewEncoder, newDec: defaultNewDecoder}
+		enc := &countingStreamEncoder{newEnc: json.NewEncoder, newDec: json.NewDecoder}
 		db := newStreamMockBackend()
 		opts := MakeOpts("stream-errs", t.TempDir())
 		opts.Initializer = &mockBackendInitializer{db: db}
-		opts.NewEncoder = enc.NewEncoder
-		opts.NewDecoder = enc.NewDecoder
+		opts.Codec = MakeCodec(enc.NewEncoder, enc.NewDecoder)
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 
 		// Encode error rolls back CurrentIndex in New.
@@ -587,8 +589,7 @@ func Test_Stream_EncryptedAndFallback(t *testing.T) {
 		db := newStreamMockBackend()
 		opts := MakeOpts("stream-enc", t.TempDir())
 		opts.Initializer = &mockBackendInitializer{db: db}
-		opts.NewEncoder = enc.NewEncoder
-		opts.NewDecoder = enc.NewDecoder
+		opts.Codec = MakeCodec(enc.NewEncoder, enc.NewDecoder)
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 
 		db.entries.resetCounts()
@@ -636,11 +637,10 @@ func Test_Stream_EncryptedAndFallback(t *testing.T) {
 			},
 		}
 
-		enc := &countingStreamEncoder{newEnc: defaultNewEncoder, newDec: defaultNewDecoder}
+		enc := &countingStreamEncoder{newEnc: json.NewEncoder, newDec: json.NewDecoder}
 		opts := MakeOpts("stream-fallback-bkt", t.TempDir())
 		opts.Initializer = &mockBackendInitializer{db: &mockBackend{txn: btxn}}
-		opts.NewEncoder = enc.NewEncoder
-		opts.NewDecoder = enc.NewDecoder
+		opts.Codec = MakeCodec(enc.NewEncoder, enc.NewDecoder)
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 
 		in := makeTestStruct("u1", "c1", "g1", "plain")

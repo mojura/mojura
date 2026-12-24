@@ -1,6 +1,7 @@
 package mojura
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -35,8 +36,7 @@ var defaultOpts = Opts{
 	RetryBatchFail:   DefaultRetryBatchFail,
 
 	Initializer: kura.New(),
-	NewEncoder:  defaultNewEncoder,
-	NewDecoder:  defaultNewDecoder,
+	Codec:       MakeCodec(json.NewEncoder, json.NewDecoder),
 }
 
 // MakeOpts initializes Opts with Name, Dir, and defaults including RetryBatchFail.
@@ -69,10 +69,8 @@ type Opts struct {
 
 	// Initializer opens the backend; nil selects the default Kura adapter.
 	Initializer backend.Initializer
-	// NewEncoder constructs an Encoder for entry payloads; nil selects JSON when NewDecoder is also nil.
-	NewEncoder NewEncoderFunc
-	// NewDecoder constructs a Decoder for entry payloads; nil selects JSON when NewEncoder is also nil.
-	NewDecoder NewDecoderFunc
+	// Codec encodes and decodes entry payloads; zero value selects JSON.
+	Codec Codec
 
 	// OnImport runs after a successful backend import; consume its reader during the callback.
 	OnImport func(kiroku.Type, *action.Reader)
@@ -99,9 +97,9 @@ func (o *Opts) Validate() (err error) {
 	}
 
 	switch {
-	case o.NewEncoder != nil && o.NewDecoder == nil:
+	case o.Codec.newEncoder != nil && o.Codec.newDecoder == nil:
 		return ErrEmptyDecoder
-	case o.NewEncoder == nil && o.NewDecoder != nil:
+	case o.Codec.newEncoder == nil && o.Codec.newDecoder != nil:
 		return ErrEmptyEncoder
 	}
 
@@ -110,9 +108,8 @@ func (o *Opts) Validate() (err error) {
 }
 
 func (o *Opts) fill() {
-	if o.NewEncoder == nil && o.NewDecoder == nil {
-		o.NewEncoder = defaultOpts.NewEncoder
-		o.NewDecoder = defaultOpts.NewDecoder
+	if o.Codec.isZero() {
+		o.Codec = defaultOpts.Codec
 	}
 
 	if o.Initializer == nil {

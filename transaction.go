@@ -96,7 +96,7 @@ func (t *Transaction[T]) get(entryID []byte) (val T, err error) {
 	}
 
 	if sr, ok := bkt.(streamReader); ok {
-		return readStreamEntry[T](sr, t.m.opts.NewDecoder, entryID)
+		return readStreamEntry[T](sr, t.m.opts.Codec, entryID)
 	}
 
 	return t.getEntryFromBytes(bkt, entryID)
@@ -187,13 +187,13 @@ func (t *Transaction[T]) streamEntry(sw streamWriter, entryID []byte, val T) (er
 
 	if t.bw == nil || t.bw == nopBW {
 		return sw.Write(entryID, func(w io.Writer) (err error) {
-			return t.m.opts.NewEncoder(w).Encode(val)
+			return t.m.opts.Codec.Encode(w, val)
 		})
 	}
 
 	var buf bytes.Buffer
 	if err = sw.Write(entryID, func(w io.Writer) (err error) {
-		return t.m.opts.NewEncoder(io.MultiWriter(w, &buf)).Encode(val)
+		return t.m.opts.Codec.Encode(io.MultiWriter(w, &buf), val)
 	}); err != nil {
 		return err
 	}

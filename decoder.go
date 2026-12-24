@@ -10,4 +10,4 @@ type Decoder interface {
 }
 
 // NewDecoderFunc constructs a Decoder that reads from r.
-type NewDecoderFunc func(r io.Reader) Decoder
+type NewDecoderFunc[D Decoder] func(r io.Reader) D

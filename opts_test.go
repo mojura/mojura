@@ -1,9 +1,8 @@
 package mojura
 
 import (
+	"encoding/json"
 	"errors"
-	"io"
-	"reflect"
 	"testing"
 	"time"
 
@@ -42,12 +41,8 @@ func Test_Opts_MakeOpts(t *testing.T) {
 		t.Fatal("Initializer is nil, want default initializer")
 	}
 
-	if o.NewEncoder == nil {
-		t.Fatal("NewEncoder is nil, want default encoder")
-	}
-
-	if o.NewDecoder == nil {
-		t.Fatal("NewDecoder is nil, want default decoder")
+	if o.Codec.isZero() {
+		t.Fatal("Codec is zero, want default codec")
 	}
 
 	o.RetryBatchFail = false
@@ -115,7 +110,7 @@ func Test_Opts_Validate(t *testing.T) {
 			name: "NewEncoder without NewDecoder",
 			opts: func() Opts {
 				o := MakeOpts("entries", "/tmp/data")
-				o.NewDecoder = nil
+				o.Codec = MakeCodec(json.NewEncoder, NewDecoderFunc[*json.Decoder](nil))
 				return o
 			}(),
 			wantErr:   true,
@@ -125,7 +120,7 @@ func Test_Opts_Validate(t *testing.T) {
 			name: "NewDecoder without NewEncoder",
 			opts: func() Opts {
 				o := MakeOpts("entries", "/tmp/data")
-				o.NewEncoder = nil
+				o.Codec = MakeCodec(NewEncoderFunc[*json.Encoder](nil), json.NewDecoder)
 				return o
 			}(),
 			wantErr:   true,
@@ -178,8 +173,9 @@ func Test_Opts_Validate(t *testing.T) {
 }
 
 func Test_Opts_fill(t *testing.T) {
-	customNewEnc := func(w io.Writer) Encoder { return defaultNewEncoder(w) }
-	customNewDec := func(r io.Reader) Decoder { return defaultNewDecoder(r) }
+	markerErr := errors.New("custom codec called")
+	enc := &failingEncoder{encodeErr: markerErr, newEnc: json.NewEncoder, newDec: json.NewDecoder}
+	customCodec := MakeCodec(enc.NewEncoder, enc.NewDecoder)
 	customInit := &stubInitializer{}
 
 	type testcase struct {
@@ -189,7 +185,7 @@ func Test_Opts_fill(t *testing.T) {
 		wantMaxDuration time.Duration
 		wantIndexLength int
 		wantRetryBatch  bool
-		wantCustomEnc   bool
+		wantCustomCodec bool
 		wantCustomInit  bool
 	}
 
@@ -205,8 +201,7 @@ func Test_Opts_fill(t *testing.T) {
 		{
 			name: "custom values preserved",
 			opts: Opts{
-				NewEncoder:       customNewEnc,
-				NewDecoder:       customNewDec,
+				Codec:            customCodec,
 				Initializer:      customInit,
 				MaxBatchCalls:    16,
 				MaxBatchDuration: 25 * time.Millisecond,
@@ -217,7 +212,7 @@ func Test_Opts_fill(t *testing.T) {
 			wantMaxDuration: 25 * time.Millisecond,
 			wantIndexLength: 12,
 			wantRetryBatch:  false,
-			wantCustomEnc:   true,
+			wantCustomCodec: true,
 			wantCustomInit:  true,
 		},
 	}
@@ -227,24 +222,18 @@ func Test_Opts_fill(t *testing.T) {
 			o := tt.opts
 			o.fill()
 
-			if o.NewEncoder == nil {
-				t.Fatal("NewEncoder is nil after fill()")
-			}
-
-			if o.NewDecoder == nil {
-				t.Fatal("NewDecoder is nil after fill()")
+			if o.Codec.isZero() {
+				t.Fatal("Codec is zero after fill()")
 			}
 
 			if o.Initializer == nil {
 				t.Fatal("Initializer is nil after fill()")
 			}
 
-			if tt.wantCustomEnc && reflect.ValueOf(o.NewEncoder).Pointer() != reflect.ValueOf(customNewEnc).Pointer() {
-				t.Fatal("NewEncoder was overwritten by fill()")
-			}
-
-			if tt.wantCustomEnc && reflect.ValueOf(o.NewDecoder).Pointer() != reflect.ValueOf(customNewDec).Pointer() {
-				t.Fatal("NewDecoder was overwritten by fill()")
+			if tt.wantCustomCodec {
+				if _, err := o.Codec.Marshal(map[string]string{"k": "v"}); !errors.Is(err, markerErr) {
+					t.Fatalf("Codec was overwritten by fill(): got err %v, want %v", err, markerErr)
+				}
 			}
 
 			if tt.wantCustomInit && o.Initializer != customInit {

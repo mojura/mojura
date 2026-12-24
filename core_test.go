@@ -2,6 +2,7 @@ package mojura
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -740,8 +741,8 @@ func Test_Core_processBlock_TypeDeleteReplayRemovesRelationships(t *testing.T) {
 type failingEncoder struct {
 	encodeErr error
 	decodeErr error
-	newEnc    NewEncoderFunc
-	newDec    NewDecoderFunc
+	newEnc    NewEncoderFunc[*json.Encoder]
+	newDec    NewDecoderFunc[*json.Decoder]
 }
 
 func (f *failingEncoder) NewEncoder(w io.Writer) (enc Encoder) {
@@ -1749,12 +1750,11 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 	t.Run("edit marshal failure leaves relationship indexes intact", func(t *testing.T) {
 		var (
 			encodeErr = errors.New("encode failed")
-			enc       = &failingEncoder{newEnc: defaultNewEncoder, newDec: defaultNewDecoder}
+			enc       = &failingEncoder{newEnc: json.NewEncoder, newDec: json.NewDecoder}
 			opts      = MakeOpts("marshal-fail", t.TempDir())
 		)
 
-		opts.NewEncoder = enc.NewEncoder
-		opts.NewDecoder = enc.NewDecoder
+		opts.Codec = MakeCodec(enc.NewEncoder, enc.NewDecoder)
 		m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
 
 		in := makeTestStruct("u_old", "c_old", "g_old", "initial")

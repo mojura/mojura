@@ -34,8 +34,7 @@ must match to share source history, while their local directories must differ.
 | `IsMirror` | `false` | Runs a Kiroku consumer instead of a producer and rejects public write operations. |
 | `IgnoreEmptyRelationshipKeys` | `false` (unused) | Legacy field; empty relationship IDs are always skipped. |
 | `Initializer` | `kura.New()` | Implements `backend.Initializer`. The default Kura adapter uses `kura.Options{}` defaults (`SyncFull`, hot-read value checksums disabled) and store directory mode `0700`. |
-| `NewEncoder` | `json.NewEncoder` adapter | Constructs an `Encoder` writing entry payloads to an `io.Writer`. Nil selects JSON when `NewDecoder` is also nil; setting only one returns `ErrEmptyEncoder` or `ErrEmptyDecoder`. |
-| `NewDecoder` | `json.NewDecoder` adapter | Constructs a `Decoder` reading entry payloads from an `io.Reader`. Nil selects JSON when `NewEncoder` is also nil; setting only one returns `ErrEmptyEncoder` or `ErrEmptyDecoder`. |
+| `Codec` | `MakeCodec(json.NewEncoder, json.NewDecoder)` | Encodes and decodes entry payloads. Zero value selects JSON; a partially populated `Codec` returns `ErrEmptyEncoder` or `ErrEmptyDecoder`. |
 | `Source` | `nil` | Optional `kiroku.Source` for exporting/importing history. A nil source does not configure a retained backup. |
 | `OnImport` | `nil` | Called with the Kiroku file type and an `*action.Reader` after a successful import into the backend. |
 | `Logger` | `NewLogger()` | Structured logger implementing `Info`, `Warn`, and `Error` with `(msg string, args ...any)` key/value pairs. |
@@ -94,28 +93,26 @@ a retained backup; configure a `Source` for exported history.
 
 ## Encoders
 
-By default, `NewEncoder` and `NewDecoder` delegate to `encoding/json`'s
-`json.NewEncoder` and `json.NewDecoder`. Custom [NewEncoderFunc](../encoder.go)
-and [NewDecoderFunc](../decoder.go) factories match that constructor shape using
-single-method `Encoder` (`Encode(v any) error`) and `Decoder`
-(`Decode(v any) error`) interfaces:
+By default, `Opts.Codec` uses `MakeCodec(json.NewEncoder, json.NewDecoder)`.
+[MakeCodec](../codec.go) accepts generic [NewEncoderFunc](../encoder.go) and
+[NewDecoderFunc](../decoder.go) constructors matching `json.NewEncoder` and
+`json.NewDecoder` directly, with no wrapper closures required:
 
 ```go
-opts.NewEncoder = func(w io.Writer) mojura.Encoder { return json.NewEncoder(w) }
-opts.NewDecoder = func(r io.Reader) mojura.Decoder { return json.NewDecoder(r) }
+opts.Codec = mojura.MakeCodec(json.NewEncoder, json.NewDecoder)
 ```
 
-`NewDecoder` must decode into the destination passed by Mojura, including a
-pointer to a generic pointer value. Only entry payloads use `NewEncoder` and
-`NewDecoder`; entry IDs, relationship indexes, and database/history metadata are
-not encoded by them. When the backend does not support streaming reads/writes,
-Mojura marshals and unmarshals through internal helpers backed by `NewEncoder`
-and `NewDecoder`.
+Decoders must support the destination passed by Mojura, including a pointer to a
+generic pointer value. Only entry payloads use `Opts.Codec`; entry IDs,
+relationship indexes, and database/history metadata are not encoded by it. When
+the backend does not support streaming reads/writes, Mojura calls
+`Codec.Marshal` and `Codec.Unmarshal`, which reuse the configured encoder and
+decoder constructors.
 
 `NewEncryptedJSONEncoder(key)` returns an `*EncryptedJSONEncoder` and requires a
 string containing exactly 16, 24, or 32 raw key bytes (for AES-128, AES-192, or
-AES-256). It does not decode hex/base64 or derive a key from a password. Pass its
-`enc.NewEncoder` and `enc.NewDecoder` methods in `Opts`. `Encode` JSON-encodes
+AES-256). It does not decode hex/base64 or derive a key from a password. Configure
+it with `mojura.MakeCodec(enc.NewEncoder, enc.NewDecoder)`. `Encode` JSON-encodes
 the value and uses AES-GCM with a random nonce prepended to the ciphertext and
 authentication tag before writing to the `io.Writer`.
 
@@ -124,9 +121,9 @@ first, and falls back to decoding plaintext JSON if decryption fails (including
 inputs shorter than the nonce). This supports migrating existing plaintext
 databases, but means `Decode` does not enforce an encrypted-only read policy.
 
-Set `opts.NewEncoder` and `opts.NewDecoder` together before `New` and keep them
-compatible with all stored and source payloads. Setting only one returns
-`ErrEmptyEncoder` or `ErrEmptyDecoder` from `Validate`. Switching encoders does
+Set `opts.Codec` before `New` and keep it compatible with all stored and source
+payloads. Passing a `nil` encoder or decoder constructor to `MakeCodec` causes
+`Validate` to return `ErrEmptyEncoder` or `ErrEmptyDecoder`. Switching codecs does
 not rewrite existing entries or rotate keys, and `Snapshot` copies existing
 encoded bytes as-is. The application owns key provisioning and retention.
 
