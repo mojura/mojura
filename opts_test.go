@@ -1,9 +1,9 @@
 package mojura
 
 import (
+	"bytes"
 	"errors"
 	"io"
-	"reflect"
 	"testing"
 	"time"
 
@@ -42,17 +42,25 @@ func Test_Opts_MakeOpts(t *testing.T) {
 		t.Fatal("Initializer is nil, want default initializer")
 	}
 
-	if o.NewEncoder == nil {
-		t.Fatal("NewEncoder is nil, want default encoder")
+	if o.NewEncoder != nil {
+		t.Fatal("NewEncoder is non-nil before Validate(), want nil so one-sided overrides fail Validate()")
 	}
 
-	if o.NewDecoder == nil {
-		t.Fatal("NewDecoder is nil, want default decoder")
+	if o.NewDecoder != nil {
+		t.Fatal("NewDecoder is non-nil before Validate(), want nil so one-sided overrides fail Validate()")
 	}
 
 	o.RetryBatchFail = false
 	if err := o.Validate(); err != nil {
 		t.Fatalf("Validate() failed: %v", err)
+	}
+
+	if o.NewEncoder == nil {
+		t.Fatal("NewEncoder is nil after Validate(), want default encoder")
+	}
+
+	if o.NewDecoder == nil {
+		t.Fatal("NewDecoder is nil after Validate(), want default decoder")
 	}
 
 	if o.RetryBatchFail {
@@ -115,7 +123,7 @@ func Test_Opts_Validate(t *testing.T) {
 			name: "NewEncoder without NewDecoder",
 			opts: func() Opts {
 				o := MakeOpts("entries", "/tmp/data")
-				o.NewDecoder = nil
+				o.NewEncoder = defaultNewEncoder
 				return o
 			}(),
 			wantErr:   true,
@@ -125,7 +133,7 @@ func Test_Opts_Validate(t *testing.T) {
 			name: "NewDecoder without NewEncoder",
 			opts: func() Opts {
 				o := MakeOpts("entries", "/tmp/data")
-				o.NewEncoder = nil
+				o.NewDecoder = defaultNewDecoder
 				return o
 			}(),
 			wantErr:   true,
@@ -178,8 +186,19 @@ func Test_Opts_Validate(t *testing.T) {
 }
 
 func Test_Opts_fill(t *testing.T) {
-	customNewEnc := func(w io.Writer) Encoder { return defaultNewEncoder(w) }
-	customNewDec := func(r io.Reader) Decoder { return defaultNewDecoder(r) }
+	var (
+		encCalled bool
+		decCalled bool
+	)
+
+	customNewEnc := func(w io.Writer) Encoder {
+		encCalled = true
+		return defaultNewEncoder(w)
+	}
+	customNewDec := func(r io.Reader) Decoder {
+		decCalled = true
+		return defaultNewDecoder(r)
+	}
 	customInit := &stubInitializer{}
 
 	type testcase struct {
@@ -239,12 +258,18 @@ func Test_Opts_fill(t *testing.T) {
 				t.Fatal("Initializer is nil after fill()")
 			}
 
-			if tt.wantCustomEnc && reflect.ValueOf(o.NewEncoder).Pointer() != reflect.ValueOf(customNewEnc).Pointer() {
-				t.Fatal("NewEncoder was overwritten by fill()")
-			}
+			if tt.wantCustomEnc {
+				encCalled = false
+				decCalled = false
+				_ = o.NewEncoder(io.Discard)
+				_ = o.NewDecoder(bytes.NewReader(nil))
+				if !encCalled {
+					t.Fatal("NewEncoder was overwritten by fill()")
+				}
 
-			if tt.wantCustomEnc && reflect.ValueOf(o.NewDecoder).Pointer() != reflect.ValueOf(customNewDec).Pointer() {
-				t.Fatal("NewDecoder was overwritten by fill()")
+				if !decCalled {
+					t.Fatal("NewDecoder was overwritten by fill()")
+				}
 			}
 
 			if tt.wantCustomInit && o.Initializer != customInit {

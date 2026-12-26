@@ -9,5 +9,6 @@ type Decoder interface {
 	Decode(v any) error
 }
 
-// NewDecoderFunc constructs a Decoder that reads from r.
+// NewDecoderFunc constructs a one-shot Decoder that reads from r.
+// It may be called concurrently (for example, during parallel bulk snapshot import).
 type NewDecoderFunc func(r io.Reader) Decoder

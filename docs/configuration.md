@@ -3,7 +3,7 @@
 Mojura is configured in Go through [Opts](../opts.go). TOML tags describe fields;
 this repository does not load TOML/JSON files, read environment variables, or parse
 command-line flags. Defaults and dependency behavior below match [go.mod](../go.mod):
-Kiroku v1.0.1, backend v0.2.1, and the Kura adapter v1.0.0.
+Kiroku v1.0.1, backend v0.2.1, and the Kura adapter v1.0.4.
 
 ## Opening a database
 
@@ -69,7 +69,7 @@ as `Name` cannot be keyed directly in an `Opts{...}` literal.
 ## Backend and files
 
 The default backend is `github.com/mojura-backends/kura`, using
-`github.com/mojura/kura` v1.2.0. A custom backend must implement the interfaces in
+`github.com/mojura/kura` v1.2.3. A custom backend must implement the interfaces in
 `github.com/mojura/backend`: initialization, read/write transactions, nested
 buckets, byte-key CRUD, and ordered cursors. Mojura relies on transactional
 rollback, lexically ordered keys, forward seek behavior, and storing relationship
@@ -106,11 +106,15 @@ opts.NewDecoder = func(r io.Reader) mojura.Decoder { return json.NewDecoder(r) }
 ```
 
 `NewDecoder` must decode into the destination passed by Mojura, including a
-pointer to a generic pointer value. Only entry payloads use `NewEncoder` and
+pointer to a generic pointer value. Both `NewEncoder` and `NewDecoder` factories
+may be called concurrently (for example, up to 16 workers during bulk snapshot
+import), and each constructed `Encoder` or `Decoder` instance is used for a
+single `Encode` or `Decode` call. Only entry payloads use `NewEncoder` and
 `NewDecoder`; entry IDs, relationship indexes, and database/history metadata are
 not encoded by them. When the backend does not support streaming reads/writes,
-Mojura marshals and unmarshals through internal helpers backed by `NewEncoder`
-and `NewDecoder`.
+Mojura marshals and unmarshals through internal helpers (using `json.Marshal` /
+`json.Unmarshal` directly for the default JSON codec, or `NewEncoder` /
+`NewDecoder` for custom codecs).
 
 `NewEncryptedJSONEncoder(key)` returns an `*EncryptedJSONEncoder` and requires a
 string containing exactly 16, 24, or 32 raw key bytes (for AES-128, AES-192, or
@@ -127,8 +131,10 @@ databases, but means `Decode` does not enforce an encrypted-only read policy.
 Set `opts.NewEncoder` and `opts.NewDecoder` together before `New` and keep them
 compatible with all stored and source payloads. Setting only one returns
 `ErrEmptyEncoder` or `ErrEmptyDecoder` from `Validate`. Switching encoders does
-not rewrite existing entries or rotate keys, and `Snapshot` copies existing
-encoded bytes as-is. The application owns key provisioning and retention.
+not rewrite existing entries or rotate keys: `Snapshot` and bulk snapshot import
+preserve existing raw encoded bytes as-is, whereas chunk history replay decodes
+and re-encodes each entry via `Put`. The application owns key provisioning and
+retention.
 
 ## History, snapshots, and mirrors
 

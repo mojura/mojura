@@ -176,30 +176,47 @@ func (t *Transaction[T]) insertEntryBytes(entryID, bs []byte) (err error) {
 		return err
 	}
 
+	return t.writeAction(entryID, bs)
+}
+
+func (t *Transaction[T]) writeAction(entryID, bs []byte) (err error) {
+	if t.bw == nil || t.bw == nopBW {
+		return nil
+	}
+
 	aw := action.MakeWriter(t.bw)
 	return aw.Write(entryID, bs)
 }
 
-func (t *Transaction[T]) streamEntry(sw streamWriter, entryID []byte, val T) (err error) {
+func (t *Transaction[T]) writeStreamEntry(sw streamWriter, entryID []byte, val T) (historyBytes []byte, err error) {
 	if err = t.cc.isDone(); err != nil {
-		return err
+		return nil, err
 	}
 
 	if t.bw == nil || t.bw == nopBW {
-		return sw.Write(entryID, func(w io.Writer) (err error) {
+		err = sw.Write(entryID, func(w io.Writer) (err error) {
 			return t.m.opts.NewEncoder(w).Encode(val)
 		})
+		return nil, err
 	}
 
 	var buf bytes.Buffer
 	if err = sw.Write(entryID, func(w io.Writer) (err error) {
 		return t.m.opts.NewEncoder(io.MultiWriter(w, &buf)).Encode(val)
 	}); err != nil {
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
+}
+
+func (t *Transaction[T]) streamEntry(sw streamWriter, entryID []byte, val T) (err error) {
+	var historyBytes []byte
+	if historyBytes, err = t.writeStreamEntry(sw, entryID, val); err != nil {
 		return err
 	}
 
-	aw := action.MakeWriter(t.bw)
-	return aw.Write(entryID, buf.Bytes())
+	return t.writeAction(entryID, historyBytes)
 }
 
 func (t *Transaction[T]) deleteEntry(entryID []byte) (err error) {
@@ -448,14 +465,14 @@ func (t *Transaction[T]) appendFilteredIDs(in []string, o *FilteringOpts) (out [
 		return in, "", nil
 	}
 
-	var c Cursor[T]
-	if c, err = t.cursor(o.Filters); err != nil {
+	var c IDCursor
+	if c, err = t.idCursor(o.Filters); err != nil {
 		return nil, "", err
 	}
 
 	var count int64
 	out = in
-	err = t.forEachWithCursor(c, o, func(entryID string, _ T) (err error) {
+	err = t.forEachIDWithCursor(c, o, func(entryID string) (err error) {
 		out = append(out, entryID)
 		if count++; count == o.Limit {
 			lastID = joinSeekID(c.getCurrentRelationshipID(), entryID)
@@ -466,6 +483,25 @@ func (t *Transaction[T]) appendFilteredIDs(in []string, o *FilteringOpts) (out [
 	})
 
 	return out, lastID, err
+}
+
+func (t *Transaction[T]) forEachIDWithCursor(c IDCursor, o *FilteringOpts, fn ForEachIDFn) (err error) {
+	var entryID string
+	iterator := getIDIteratorFunc(c, o.Reverse)
+	entryID, err = getFirstID(c, o.LastID, o.Reverse)
+	for err == nil {
+		if err = fn(entryID); err != nil {
+			break
+		}
+
+		entryID, err = iterator()
+	}
+
+	if errors.Is(err, Break) {
+		return nil
+	}
+
+	return err
 }
 
 func (t *Transaction[T]) forEachWithCursor(c Cursor[T], o *FilteringOpts, fn ForEachFn[T]) (err error) {
@@ -544,12 +580,22 @@ func (t *Transaction[T]) edit(entryID []byte, fn editFn[T], allowInsert bool) (u
 	}
 
 	if sw, ok := bkt.(streamWriter); ok {
+		newRels := t.m.getRelationships(modified)
+		if len(newRels) > len(t.m.relationships) {
+			return updated, ErrInvalidNumberOfRelationships
+		}
+
+		var historyBytes []byte
+		if historyBytes, err = t.writeStreamEntry(sw, entryID, modified); err != nil {
+			return updated, err
+		}
+
 		// Update relationships (if needed)
-		if err = t.updateRelationships(entryID, relationships, t.m.getRelationships(modified)); err != nil {
+		if err = t.updateRelationships(entryID, relationships, newRels); err != nil {
 			return updated, fmt.Errorf("error updating relationships: %w", err)
 		}
 
-		if err = t.streamEntry(sw, entryID, modified); err != nil {
+		if err = t.writeAction(entryID, historyBytes); err != nil {
 			return updated, err
 		}
 
@@ -613,9 +659,11 @@ func (t *Transaction[T]) delete(entryID []byte) (deleted T, err error) {
 		return deleted, fmt.Errorf("error unsetting relationships: %w", err)
 	}
 
-	aw := action.MakeWriter(t.bw)
-	if err = aw.Delete(entryID); err != nil {
-		return deleted, err
+	if t.bw != nil && t.bw != nopBW {
+		aw := action.MakeWriter(t.bw)
+		if err = aw.Delete(entryID); err != nil {
+			return deleted, err
+		}
 	}
 
 	return val, nil

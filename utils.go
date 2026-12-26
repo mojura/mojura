@@ -378,12 +378,20 @@ func writeBulkBatch(
 	return nil
 }
 
+type defaultJSONEncoder struct {
+	*json.Encoder
+}
+
+type defaultJSONDecoder struct {
+	*json.Decoder
+}
+
 func defaultNewEncoder(w io.Writer) (enc Encoder) {
-	return json.NewEncoder(w)
+	return defaultJSONEncoder{Encoder: json.NewEncoder(w)}
 }
 
 func defaultNewDecoder(r io.Reader) (dec Decoder) {
-	return json.NewDecoder(r)
+	return defaultJSONDecoder{Decoder: json.NewDecoder(r)}
 }
 
 func marshal(newEncoder NewEncoderFunc, val any) (bs []byte, err error) {
@@ -400,10 +408,12 @@ func unmarshal(newDecoder NewDecoderFunc, bs []byte, val any) (err error) {
 }
 
 func readStreamEntry[T Value](sr streamReader, newDecoder NewDecoderFunc, entryID []byte) (val T, err error) {
+	var called bool
 	if err = sr.Read(entryID, func(r io.ReadSeeker) (err error) {
+		called = true
 		return newDecoder(r).Decode(&val)
 	}); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if !called && errors.Is(err, os.ErrNotExist) {
 			return val, ErrEntryNotFound
 		}
 

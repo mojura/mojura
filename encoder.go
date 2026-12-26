@@ -7,5 +7,6 @@ type Encoder interface {
 	Encode(v any) error
 }
 
-// NewEncoderFunc constructs an Encoder that writes to w.
+// NewEncoderFunc constructs a one-shot Encoder that writes to w.
+// It may be called concurrently.
 type NewEncoderFunc func(w io.Writer) Encoder

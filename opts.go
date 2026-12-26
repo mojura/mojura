@@ -35,8 +35,6 @@ var defaultOpts = Opts{
 	RetryBatchFail:   DefaultRetryBatchFail,
 
 	Initializer: kura.New(),
-	NewEncoder:  defaultNewEncoder,
-	NewDecoder:  defaultNewDecoder,
 }
 
 // MakeOpts initializes Opts with Name, Dir, and defaults including RetryBatchFail.
@@ -81,6 +79,8 @@ type Opts struct {
 	Source kiroku.Source
 	// Logger receives Mojura and forwarded Kiroku messages; nil selects NewLogger.
 	Logger Logger
+
+	defaultCodec bool
 }
 
 // Validate fills zero-value defaults and validates numeric settings and embedded Kiroku options.
@@ -111,8 +111,9 @@ func (o *Opts) Validate() (err error) {
 
 func (o *Opts) fill() {
 	if o.NewEncoder == nil && o.NewDecoder == nil {
-		o.NewEncoder = defaultOpts.NewEncoder
-		o.NewDecoder = defaultOpts.NewDecoder
+		o.NewEncoder = defaultNewEncoder
+		o.NewDecoder = defaultNewDecoder
+		o.defaultCodec = true
 	}
 
 	if o.Initializer == nil {

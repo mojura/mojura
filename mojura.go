@@ -117,12 +117,20 @@ func New[T Value](opts Opts, relationships ...string) (mp *Mojura[T], err error)
 		opts.Logger = NewLogger()
 	}
 
+	var useDefaultJSON bool
+	if opts.defaultCodec {
+		_, encOK := opts.NewEncoder(io.Discard).(defaultJSONEncoder)
+		_, decOK := opts.NewDecoder(bytes.NewReader(nil)).(defaultJSONDecoder)
+		useDefaultJSON = encOK && decOK
+	}
+
 	mp = &Mojura[T]{
-		make:     makeFn,
-		out:      opts.Logger,
-		opts:     &opts,
-		indexFmt: fmt.Sprintf("%s0%dd", "%", opts.IndexLength),
-		relPlan:  plan,
+		make:           makeFn,
+		out:            opts.Logger,
+		opts:           &opts,
+		indexFmt:       fmt.Sprintf("%s0%dd", "%", opts.IndexLength),
+		relPlan:        plan,
+		useDefaultJSON: useDefaultJSON,
 	}
 	mp.b = newBatcher(mp)
 
@@ -159,8 +167,9 @@ type Mojura[T Value] struct {
 	p *kiroku.Producer
 	c closer
 
-	opts     *Opts
-	indexFmt string
+	opts           *Opts
+	indexFmt       string
+	useDefaultJSON bool
 
 	relationships [][]byte
 	relPlan       *relationshipPlan
@@ -394,10 +403,18 @@ func (m *Mojura[T]) purge(txn backend.Transaction) (err error) {
 }
 
 func (m *Mojura[T]) marshal(val any) (bs []byte, err error) {
+	if m.useDefaultJSON {
+		return json.Marshal(val)
+	}
+
 	return marshal(m.opts.NewEncoder, val)
 }
 
 func (m *Mojura[T]) unmarshal(bs []byte, val any) (err error) {
+	if m.useDefaultJSON {
+		return json.Unmarshal(bs, val)
+	}
+
 	return unmarshal(m.opts.NewDecoder, bs, val)
 }
 
@@ -823,7 +840,7 @@ func (m *Mojura[T]) importReader(txn *Transaction[T], r *kiroku.Reader) (err err
 	if err = r.ForEach(0, func(b kiroku.Block) (err error) {
 		count++
 		return txn.processBlock(b)
-	}); err != nil && !errors.Is(err, io.EOF) {
+	}); err != nil {
 		return fmt.Errorf("Mojura.importReader(): error during r.ForEach: %w", err)
 	}
 
@@ -833,10 +850,15 @@ func (m *Mojura[T]) importReader(txn *Transaction[T], r *kiroku.Reader) (err err
 
 func (m *Mojura[T]) transaction(fn func(backend.Transaction, action.BlockWriter) (Transaction[T], error)) (err error) {
 	return m.p.Transaction(func(ktxn *kiroku.Transaction) (err error) {
+		var bw action.BlockWriter = ktxn
+		if m.opts.Source == nil {
+			bw = nopBW
+		}
+
 		return m.db.Transaction(func(txn backend.Transaction) (err error) {
 			var t Transaction[T]
 			defer t.teardown()
-			t, err = fn(txn, ktxn)
+			t, err = fn(txn, bw)
 			return err
 		})
 	})

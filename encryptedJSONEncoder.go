@@ -41,20 +41,66 @@ type EncryptedJSONEncoder struct {
 // NewEncoder constructs an Encoder that JSON-encodes values, encrypts them with
 // AES-GCM using a random nonce, and writes the ciphertext to w.
 func (e *EncryptedJSONEncoder) NewEncoder(w io.Writer) (out Encoder) {
-	return &encryptedJSONWriter{
-		e: e,
-		w: w,
-	}
+	var ew encryptedJSONWriter
+	ew.e = e
+	ew.w = w
+	return &ew
 }
 
 // NewDecoder constructs a Decoder that reads from r, decrypts AES-GCM ciphertext,
 // and decodes JSON into the destination. If decryption fails, it accepts valid
 // plaintext JSON for compatibility.
 func (e *EncryptedJSONEncoder) NewDecoder(r io.Reader) (out Decoder) {
-	return &encryptedJSONReader{
-		e: e,
-		r: r,
+	var er encryptedJSONReader
+	er.e = e
+	er.r = r
+	return &er
+}
+
+func (e *EncryptedJSONEncoder) getAEAD() (aead cipher.AEAD, err error) {
+	if e.aead != nil {
+		return e.aead, nil
 	}
+
+	var b cipher.Block
+	if b, err = aes.NewCipher(e.key); err != nil {
+		return nil, fmt.Errorf("create AES cipher: %w", err)
+	}
+
+	if aead, err = cipher.NewGCM(b); err != nil {
+		return nil, fmt.Errorf("create GCM AEAD: %w", err)
+	}
+
+	return aead, nil
+}
+
+func (e *EncryptedJSONEncoder) encrypt(in []byte) (out []byte, err error) {
+	var aead cipher.AEAD
+	if aead, err = e.getAEAD(); err != nil {
+		return nil, err
+	}
+
+	nonceSize := aead.NonceSize()
+	out = make([]byte, nonceSize, nonceSize+len(in)+aead.Overhead())
+	if _, err = io.ReadFull(rand.Reader, out); err != nil {
+		return nil, fmt.Errorf("generate nonce: %w", err)
+	}
+
+	return aead.Seal(out, out, in, nil), nil
+}
+
+func (e *EncryptedJSONEncoder) decrypt(in []byte) (out []byte, err error) {
+	var aead cipher.AEAD
+	if aead, err = e.getAEAD(); err != nil {
+		return nil, err
+	}
+
+	split := aead.NonceSize()
+	if len(in) < split {
+		return nil, fmt.Errorf("ciphertext too short: %d bytes", len(in))
+	}
+
+	return aead.Open(nil, in[:split], in[split:], nil)
 }
 
 type encryptedJSONWriter struct {
@@ -111,52 +157,4 @@ func (r *encryptedJSONReader) Decode(v any) (err error) {
 	}
 
 	return nil
-}
-
-func (e *EncryptedJSONEncoder) getAEAD() (aead cipher.AEAD, err error) {
-	if e.aead != nil {
-		return e.aead, nil
-	}
-
-	var b cipher.Block
-	if b, err = aes.NewCipher(e.key); err != nil {
-		return nil, fmt.Errorf("create AES cipher: %w", err)
-	}
-
-	if aead, err = cipher.NewGCM(b); err != nil {
-		return nil, fmt.Errorf("create GCM AEAD: %w", err)
-	}
-
-	return aead, nil
-}
-
-func (e *EncryptedJSONEncoder) encrypt(in []byte) (out []byte, err error) {
-	var aead cipher.AEAD
-	if aead, err = e.getAEAD(); err != nil {
-		return nil, err
-	}
-
-	nonce := make([]byte, aead.NonceSize())
-	if _, err = io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, fmt.Errorf("generate nonce: %w", err)
-	}
-
-	data := aead.Seal(nil, nonce, in, nil)
-	out = append(out, nonce...)
-	out = append(out, data...)
-	return out, nil
-}
-
-func (e *EncryptedJSONEncoder) decrypt(in []byte) (out []byte, err error) {
-	var aead cipher.AEAD
-	if aead, err = e.getAEAD(); err != nil {
-		return nil, err
-	}
-
-	split := aead.NonceSize()
-	if len(in) < split {
-		return nil, fmt.Errorf("ciphertext too short: %d bytes", len(in))
-	}
-
-	return aead.Open(nil, in[:split], in[split:], nil)
 }

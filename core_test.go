@@ -1788,6 +1788,35 @@ func Test_Core_Transaction_ErrorPaths(t *testing.T) {
 		if err != nil || len(newIDs) != 0 {
 			t.Fatalf("GetFilteredIDs(u_new) = (%v, %v), want empty", newIDs, err)
 		}
+
+		// Even if a caller handles an encode error inside a multi-op Transaction and returns nil,
+		// relationship indexes must not have been mutated before encoding failed.
+		enc.encodeErr = encodeErr
+		if err = m.Transaction(context.Background(), func(txn *Transaction[*testStruct]) error {
+			_, updateErr := txn.Update(created.ID, func(v *testStruct) error {
+				v.UserID = "u_swallowed"
+				v.Value = "swallowed"
+				return nil
+			})
+			if !errors.Is(updateErr, encodeErr) {
+				t.Fatalf("txn.Update() error = %v, want %v", updateErr, encodeErr)
+			}
+
+			return nil
+		}); err != nil {
+			t.Fatalf("Transaction() failed: %v", err)
+		}
+
+		enc.encodeErr = nil
+		oldIDs, _, err = m.GetFilteredIDs(NewFilteringOpts(filters.Match("users", "u_old")))
+		if err != nil || !reflect.DeepEqual(oldIDs, []string{created.ID}) {
+			t.Fatalf("GetFilteredIDs(u_old) after handled encode error = (%v, %v), want [%s]", oldIDs, err, created.ID)
+		}
+
+		swallowedIDs, _, err := m.GetFilteredIDs(NewFilteringOpts(filters.Match("users", "u_swallowed")))
+		if err != nil || len(swallowedIDs) != 0 {
+			t.Fatalf("GetFilteredIDs(u_swallowed) after handled encode error = (%v, %v), want empty", swallowedIDs, err)
+		}
 	})
 
 	t.Run("edit empty entryID corrupt entry and insertEntryBytes failure", func(t *testing.T) {

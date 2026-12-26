@@ -3,6 +3,7 @@ package mojura
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/mojura/backend"
+	"github.com/mojura/enkodo"
 	"github.com/mojura/kiroku"
 	"github.com/mojura/mojura/action"
 	"github.com/mojura/mojura/filters"
@@ -384,6 +386,36 @@ func Test_Stream_Get(t *testing.T) {
 			t.Fatalf("Get(bad-json) error = %v, want JSON decode error", err)
 		}
 	})
+
+	t.Run("does not misclassify decoder os.ErrNotExist as ErrEntryNotFound", func(t *testing.T) {
+		decoderErr := fmt.Errorf("missing key material: %w", os.ErrNotExist)
+		enc := &countingStreamEncoder{
+			newEnc: defaultNewEncoder,
+			newDec: defaultNewDecoder,
+		}
+		encDB := newStreamMockBackend()
+		encOpts := MakeOpts("stream-dec-notexist", t.TempDir())
+		encOpts.Initializer = &mockBackendInitializer{db: encDB}
+		encOpts.NewEncoder = enc.NewEncoder
+		encOpts.NewDecoder = enc.NewDecoder
+		em := newTestDB(t, encOpts, "users", "contacts", "groups", "tags")
+
+		in := makeTestStruct("u1", "c1", "g1", "val")
+		created, err := em.New(&in)
+		if err != nil {
+			t.Fatalf("New() failed: %v", err)
+		}
+
+		enc.decodeErr = decoderErr
+		_, err = em.Get(created.ID)
+		if !errors.Is(err, decoderErr) {
+			t.Fatalf("Get() error = %v, want %v", err, decoderErr)
+		}
+
+		if errors.Is(err, ErrEntryNotFound) {
+			t.Fatalf("Get() error = %v, must not be ErrEntryNotFound", err)
+		}
+	})
 }
 
 func Test_Stream_Put_New_Update(t *testing.T) {
@@ -612,6 +644,19 @@ func Test_Stream_EncryptedAndFallback(t *testing.T) {
 		if reads != 2 || writes != 1 {
 			t.Fatalf("stream counts = (reads=%d, writes=%d), want (2, 1)", reads, writes)
 		}
+
+		db.entries.mu.Lock()
+		raw := append([]byte(nil), db.entries.data[created.ID]...)
+		db.entries.mu.Unlock()
+
+		if bytes.Contains(raw, []byte("secret")) {
+			t.Fatalf("stored entry bytes contain plaintext: %q", string(raw))
+		}
+
+		var plain testStruct
+		if err := json.Unmarshal(raw, &plain); err == nil {
+			t.Fatalf("stored entry bytes unmarshaled as plaintext JSON: %+v", plain)
+		}
 	})
 
 	t.Run("non-streaming backend falls back to Bucket.Get and Bucket.Put using NewEncoder and NewDecoder", func(t *testing.T) {
@@ -716,5 +761,111 @@ func Test_Stream_And_Transaction_ErrorPaths(t *testing.T) {
 		return &in, nil
 	}, true); err == nil || !errors.Is(err, ErrNotInitialized) {
 		t.Fatalf("edit(streaming rel error) err = %v, want ErrNotInitialized", err)
+	}
+}
+
+func Test_Replay_BlankPayloadFailsAndRollsBack(t *testing.T) {
+	cases := []struct {
+		name   string
+		custom bool
+	}{
+		{name: "default JSON", custom: false},
+		{name: "custom decoder returning io.EOF", custom: true},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			var onImportCalled bool
+			opts := MakeOpts("replay-blank", t.TempDir())
+			opts.OnImport = func(kiroku.Type, *action.Reader) {
+				onImportCalled = true
+			}
+
+			if tt.custom {
+				opts.NewEncoder = func(w io.Writer) Encoder { return json.NewEncoder(w) }
+				opts.NewDecoder = func(r io.Reader) Decoder { return json.NewDecoder(r) }
+			}
+
+			m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+			entryA := makeTestStruct("u1", "c1", "g1", "alpha")
+			entryA.SetID("00000000")
+			bytesA, err := json.Marshal(&entryA)
+			if err != nil {
+				t.Fatalf("json.Marshal(A) failed: %v", err)
+			}
+
+			entryB := makeTestStruct("u2", "c2", "g2", "beta")
+			entryB.SetID("00000001")
+			bytesB, err := json.Marshal(&entryB)
+			if err != nil {
+				t.Fatalf("json.Marshal(B) failed: %v", err)
+			}
+
+			var chunk bytes.Buffer
+			ew := enkodo.NewWriter(&chunk)
+			for _, a := range []action.Action{
+				{Type: action.TypeWrite, Key: []byte("00000000"), Value: bytesA},
+				{Type: action.TypeWrite, Key: []byte("00000002"), Value: nil},
+				{Type: action.TypeWrite, Key: []byte("00000001"), Value: bytesB},
+			} {
+				var ab bytes.Buffer
+				if err := enkodo.NewWriter(&ab).Encode(&a); err != nil {
+					t.Fatalf("encode action failed: %v", err)
+				}
+
+				if err := ew.Encode(kiroku.Block(ab.Bytes())); err != nil {
+					t.Fatalf("encode block failed: %v", err)
+				}
+			}
+
+			rdr := kiroku.NewReader(bytes.NewReader(chunk.Bytes()))
+			if err := m.onImport(kiroku.TypeChunk, rdr); err == nil {
+				t.Fatal("onImport(chunk with blank TypeWrite) succeeded, want error")
+			}
+
+			if onImportCalled {
+				t.Fatal("OnImport callback fired after failed replay")
+			}
+
+			if _, err := m.Get("00000000"); !errors.Is(err, ErrEntryNotFound) {
+				t.Fatalf("Get(00000000) after failed replay = %v, want ErrEntryNotFound (rolled back)", err)
+			}
+
+			if _, err := m.Get("00000001"); !errors.Is(err, ErrEntryNotFound) {
+				t.Fatalf("Get(00000001) after failed replay = %v, want ErrEntryNotFound", err)
+			}
+		})
+	}
+}
+
+func Test_GetFilteredIDs_SkipsDecodingValues(t *testing.T) {
+	enc := &countingStreamEncoder{newEnc: defaultNewEncoder, newDec: defaultNewDecoder}
+	opts := MakeOpts("filtered-ids-no-decode", t.TempDir())
+	opts.NewEncoder = enc.NewEncoder
+	opts.NewDecoder = enc.NewDecoder
+	m := newTestDB(t, opts, "users", "contacts", "groups", "tags")
+
+	for i := range 5 {
+		in := makeTestStruct("u1", "c1", "g1", fmt.Sprintf("v-%d", i))
+		if _, err := m.New(&in); err != nil {
+			t.Fatalf("New(%d) failed: %v", i, err)
+		}
+	}
+
+	enc.decodeCalls = 0
+	fOpts := NewFilteringOpts(filters.Match("users", "u1"))
+	fOpts.Limit = 3
+	ids, lastID, err := m.GetFilteredIDs(fOpts)
+	if err != nil {
+		t.Fatalf("GetFilteredIDs() failed: %v", err)
+	}
+
+	if len(ids) != 3 || lastID == "" {
+		t.Fatalf("GetFilteredIDs() = (ids=%v, lastID=%q), want 3 IDs and non-empty lastID", ids, lastID)
+	}
+
+	if enc.decodeCalls != 0 {
+		t.Fatalf("GetFilteredIDs() decodeCalls = %d, want 0", enc.decodeCalls)
 	}
 }
