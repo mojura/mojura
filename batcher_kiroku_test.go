@@ -1672,10 +1672,7 @@ type testSnapshotEntry struct {
 func buildSnapshotBytes(t *testing.T, entries []testSnapshotEntry) (out []byte) {
 	t.Helper()
 
-	var (
-		enc = &JSONEncoder{}
-		buf bytes.Buffer
-	)
+	var buf bytes.Buffer
 
 	for _, e := range entries {
 		var (
@@ -1684,8 +1681,8 @@ func buildSnapshotBytes(t *testing.T, entries []testSnapshotEntry) (out []byte) 
 		)
 
 		e.val.SetID(e.id)
-		if valBytes, err = enc.Marshal(e.val); err != nil {
-			t.Fatalf("Marshal(%q) failed: %v", e.id, err)
+		if valBytes, err = marshal(defaultNewEncoder, e.val); err != nil {
+			t.Fatalf("marshal(%q) failed: %v", e.id, err)
 		}
 
 		block := encodeTestAction(t, action.Action{
@@ -2394,8 +2391,8 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 			entry.SetID(id)
 
 			var valBytes []byte
-			if valBytes, err = enc.Marshal(entry); err != nil {
-				t.Fatalf("enc.Marshal(%q) failed: %v", id, err)
+			if valBytes, err = marshal(enc.NewEncoder, entry); err != nil {
+				t.Fatalf("marshal(%q) failed: %v", id, err)
 			}
 
 			block := encodeTestAction(t, action.Action{
@@ -2410,7 +2407,8 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 
 		bulk := &mockBulkBackend{}
 		opts := MakeOpts("bulk-enc-tags", t.TempDir())
-		opts.Encoder = enc
+		opts.NewEncoder = enc.NewEncoder
+		opts.NewDecoder = enc.NewDecoder
 		opts.Initializer = &mockBulkBackendInitializer{inner: kura.New(), bulk: bulk}
 
 		m, err := New[*bulkTagEntry](opts)
@@ -2524,16 +2522,15 @@ func Test_Mojura_BulkSnapshotImport(t *testing.T) {
 		}
 
 		var (
-			enc = &JSONEncoder{}
 			buf bytes.Buffer
 			ew  = enkodo.NewWriter(&buf)
 		)
 
 		writeEntry := func(id string, v *testStruct) {
 			v.SetID(id)
-			bs, err := enc.Marshal(v)
+			bs, err := marshal(defaultNewEncoder, v)
 			if err != nil {
-				t.Fatalf("Marshal(%q) failed: %v", id, err)
+				t.Fatalf("marshal(%q) failed: %v", id, err)
 			}
 
 			block := encodeTestAction(t, action.Action{

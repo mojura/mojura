@@ -23,8 +23,10 @@ const (
 )
 
 var (
-	// ErrEmptyEncoder is a legacy sentinel; a nil Encoder currently selects JSON.
+	// ErrEmptyEncoder is returned when NewDecoder is set without NewEncoder.
 	ErrEmptyEncoder = errors.New("invalid encoder, cannot be empty")
+	// ErrEmptyDecoder is returned when NewEncoder is set without NewDecoder.
+	ErrEmptyDecoder = errors.New("invalid decoder, cannot be empty")
 )
 
 var defaultOpts = Opts{
@@ -33,7 +35,6 @@ var defaultOpts = Opts{
 	RetryBatchFail:   DefaultRetryBatchFail,
 
 	Initializer: kura.New(),
-	Encoder:     &JSONEncoder{},
 }
 
 // MakeOpts initializes Opts with Name, Dir, and defaults including RetryBatchFail.
@@ -66,8 +67,10 @@ type Opts struct {
 
 	// Initializer opens the backend; nil selects the default Kura adapter.
 	Initializer backend.Initializer
-	// Encoder serializes entry payloads; nil selects JSONEncoder.
-	Encoder Encoder
+	// NewEncoder constructs an Encoder for entry payloads; nil selects JSON when NewDecoder is also nil.
+	NewEncoder NewEncoderFunc
+	// NewDecoder constructs a Decoder for entry payloads; nil selects JSON when NewEncoder is also nil.
+	NewDecoder NewDecoderFunc
 
 	// OnImport runs after a successful backend import; consume its reader during the callback.
 	OnImport func(kiroku.Type, *action.Reader)
@@ -76,6 +79,8 @@ type Opts struct {
 	Source kiroku.Source
 	// Logger receives Mojura and forwarded Kiroku messages; nil selects NewLogger.
 	Logger Logger
+
+	defaultCodec bool
 }
 
 // Validate fills zero-value defaults and validates numeric settings and embedded Kiroku options.
@@ -93,13 +98,22 @@ func (o *Opts) Validate() (err error) {
 		return fmt.Errorf("invalid MaxBatchDuration %v: cannot be negative", o.MaxBatchDuration)
 	}
 
+	switch {
+	case o.NewEncoder != nil && o.NewDecoder == nil:
+		return ErrEmptyDecoder
+	case o.NewEncoder == nil && o.NewDecoder != nil:
+		return ErrEmptyEncoder
+	}
+
 	o.fill()
 	return o.Options.Validate()
 }
 
 func (o *Opts) fill() {
-	if o.Encoder == nil {
-		o.Encoder = defaultOpts.Encoder
+	if o.NewEncoder == nil && o.NewDecoder == nil {
+		o.NewEncoder = defaultNewEncoder
+		o.NewDecoder = defaultNewDecoder
+		o.defaultCodec = true
 	}
 
 	if o.Initializer == nil {

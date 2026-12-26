@@ -3,7 +3,7 @@
 Mojura is configured in Go through [Opts](../opts.go). TOML tags describe fields;
 this repository does not load TOML/JSON files, read environment variables, or parse
 command-line flags. Defaults and dependency behavior below match [go.mod](../go.mod):
-Kiroku v1.0.1, backend v0.2.1, and the Kura adapter v1.0.0.
+Kiroku v1.0.1, backend v0.2.1, and the Kura adapter v1.0.4.
 
 ## Opening a database
 
@@ -34,7 +34,8 @@ must match to share source history, while their local directories must differ.
 | `IsMirror` | `false` | Runs a Kiroku consumer instead of a producer and rejects public write operations. |
 | `IgnoreEmptyRelationshipKeys` | `false` (unused) | Legacy field; empty relationship IDs are always skipped. |
 | `Initializer` | `kura.New()` | Implements `backend.Initializer`. The default Kura adapter uses `kura.Options{}` defaults (`SyncFull`, hot-read value checksums disabled) and store directory mode `0700`. |
-| `Encoder` | `&JSONEncoder{}` | Encodes and decodes entry payloads. Nil selects `JSONEncoder`. |
+| `NewEncoder` | `json.NewEncoder` adapter | Constructs an `Encoder` writing entry payloads to an `io.Writer`. Nil selects JSON when `NewDecoder` is also nil; setting only one returns `ErrEmptyEncoder` or `ErrEmptyDecoder`. |
+| `NewDecoder` | `json.NewDecoder` adapter | Constructs a `Decoder` reading entry payloads from an `io.Reader`. Nil selects JSON when `NewEncoder` is also nil; setting only one returns `ErrEmptyEncoder` or `ErrEmptyDecoder`. |
 | `Source` | `nil` | Optional `kiroku.Source` for exporting/importing history. A nil source does not configure a retained backup. |
 | `OnImport` | `nil` | Called with the Kiroku file type and an `*action.Reader` after a successful import into the backend. |
 | `Logger` | `NewLogger()` | Structured logger implementing `Info`, `Warn`, and `Error` with `(msg string, args ...any)` key/value pairs. |
@@ -68,7 +69,7 @@ as `Name` cannot be keyed directly in an `Opts{...}` literal.
 ## Backend and files
 
 The default backend is `github.com/mojura-backends/kura`, using
-`github.com/mojura/kura` v1.2.0. A custom backend must implement the interfaces in
+`github.com/mojura/kura` v1.2.3. A custom backend must implement the interfaces in
 `github.com/mojura/backend`: initialization, read/write transactions, nested
 buckets, byte-key CRUD, and ordered cursors. Mojura relies on transactional
 rollback, lexically ordered keys, forward seek behavior, and storing relationship
@@ -93,26 +94,47 @@ a retained backup; configure a `Source` for exported history.
 
 ## Encoders
 
-`JSONEncoder` delegates to `encoding/json`. A custom [Encoder](../encoder.go) must
-marshal values and decode into the destination passed by Mojura, including a pointer
-to a generic pointer value. Only entry payloads use the encoder; entry IDs,
-relationship indexes, and database/history metadata are not encoded by it.
+By default, `NewEncoder` and `NewDecoder` delegate to `encoding/json`'s
+`json.NewEncoder` and `json.NewDecoder`. Custom [NewEncoderFunc](../encoder.go)
+and [NewDecoderFunc](../decoder.go) factories match that constructor shape using
+single-method `Encoder` (`Encode(v any) error`) and `Decoder`
+(`Decode(v any) error`) interfaces:
+
+```go
+opts.NewEncoder = func(w io.Writer) mojura.Encoder { return json.NewEncoder(w) }
+opts.NewDecoder = func(r io.Reader) mojura.Decoder { return json.NewDecoder(r) }
+```
+
+`NewDecoder` must decode into the destination passed by Mojura, including a
+pointer to a generic pointer value. Both `NewEncoder` and `NewDecoder` factories
+may be called concurrently (for example, up to 16 workers during bulk snapshot
+import), and each constructed `Encoder` or `Decoder` instance is used for a
+single `Encode` or `Decode` call. Only entry payloads use `NewEncoder` and
+`NewDecoder`; entry IDs, relationship indexes, and database/history metadata are
+not encoded by them. When the backend does not support streaming reads/writes,
+Mojura marshals and unmarshals through internal helpers (using `json.Marshal` /
+`json.Unmarshal` directly for the default JSON codec, or `NewEncoder` /
+`NewDecoder` for custom codecs).
 
 `NewEncryptedJSONEncoder(key)` returns an `*EncryptedJSONEncoder` and requires a
 string containing exactly 16, 24, or 32 raw key bytes (for AES-128, AES-192, or
-AES-256). It does not decode hex/base64 or derive a key from a password. `Marshal`
-JSON-encodes the value and uses AES-GCM with a random nonce prepended to the
-ciphertext and authentication tag.
+AES-256). It does not decode hex/base64 or derive a key from a password. Pass its
+`enc.NewEncoder` and `enc.NewDecoder` methods in `Opts`. `Encode` JSON-encodes
+the value and uses AES-GCM with a random nonce prepended to the ciphertext and
+authentication tag before writing to the `io.Writer`.
 
-`Unmarshal` attempts AES-GCM decryption first and falls back to decoding plaintext
-JSON if decryption fails (including inputs shorter than the nonce). This supports
-migrating existing plaintext databases, but means `Unmarshal` does not enforce an
-encrypted-only read policy.
+`Decode` reads the payload from the `io.Reader`, attempts AES-GCM decryption
+first, and falls back to decoding plaintext JSON if decryption fails (including
+inputs shorter than the nonce). This supports migrating existing plaintext
+databases, but means `Decode` does not enforce an encrypted-only read policy.
 
-Set `opts.Encoder` before `New` and keep it compatible with all stored and source
-payloads. Switching encoders does not rewrite existing entries or rotate keys, and
-`Snapshot` copies existing encoded bytes as-is. The application owns key
-provisioning and retention.
+Set `opts.NewEncoder` and `opts.NewDecoder` together before `New` and keep them
+compatible with all stored and source payloads. Setting only one returns
+`ErrEmptyEncoder` or `ErrEmptyDecoder` from `Validate`. Switching encoders does
+not rewrite existing entries or rotate keys: `Snapshot` and bulk snapshot import
+preserve existing raw encoded bytes as-is, whereas chunk history replay decodes
+and re-encodes each entry via `Put`. The application owns key provisioning and
+retention.
 
 ## History, snapshots, and mirrors
 

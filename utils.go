@@ -3,6 +3,7 @@ package mojura
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -377,11 +378,42 @@ func writeBulkBatch(
 	return nil
 }
 
-func readStreamEntry[T Value](sr streamReader, se StreamEncoder, entryID []byte) (val T, err error) {
+type defaultJSONEncoder struct {
+	*json.Encoder
+}
+
+type defaultJSONDecoder struct {
+	*json.Decoder
+}
+
+func defaultNewEncoder(w io.Writer) (enc Encoder) {
+	return defaultJSONEncoder{Encoder: json.NewEncoder(w)}
+}
+
+func defaultNewDecoder(r io.Reader) (dec Decoder) {
+	return defaultJSONDecoder{Decoder: json.NewDecoder(r)}
+}
+
+func marshal(newEncoder NewEncoderFunc, val any) (bs []byte, err error) {
+	var buf bytes.Buffer
+	if err = newEncoder(&buf).Encode(val); err != nil {
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
+}
+
+func unmarshal(newDecoder NewDecoderFunc, bs []byte, val any) (err error) {
+	return newDecoder(bytes.NewReader(bs)).Decode(val)
+}
+
+func readStreamEntry[T Value](sr streamReader, newDecoder NewDecoderFunc, entryID []byte) (val T, err error) {
+	var called bool
 	if err = sr.Read(entryID, func(r io.ReadSeeker) (err error) {
-		return se.Decode(r, &val)
+		called = true
+		return newDecoder(r).Decode(&val)
 	}); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if !called && errors.Is(err, os.ErrNotExist) {
 			return val, ErrEntryNotFound
 		}
 
